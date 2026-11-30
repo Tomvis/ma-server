@@ -178,9 +178,19 @@ class ChromecastPlayer(PlayerProtocol):
         return True
 
     @property
+    def requires_complete_files(self) -> bool:
+        """Return True: a Nest Hub or Home Mini stops with an error on a file that ends early."""
+        return True
+
+    @property
     def default_playback_quality(self) -> PlaybackQuality:
         """Return the playback quality level to use when the user picked none."""
         return PlaybackQuality.COMPRESSED
+
+    @property
+    def default_live_source_quality(self) -> PlaybackQuality:
+        """Return the uncompressed level, which plays a live source with the shortest delay."""
+        return PlaybackQuality.LOSSLESS_UNCOMPRESSED
 
     async def get_config_entries(self) -> list[ConfigEntry]:
         """Return all (provider/player specific) Config Entries for the given player (if any)."""
@@ -306,7 +316,7 @@ class ChromecastPlayer(PlayerProtocol):
                 continue
             next_item_id = item["itemId"]
             # check if the next queue item isn't already queued
-            if item.get("media", {}).get("customData", {}).get("uri") == stream_url:
+            if item.get("media", {}).get("contentId") == stream_url:
                 return
         queuedata = {
             "type": "QUEUE_INSERT",
