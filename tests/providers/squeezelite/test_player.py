@@ -176,11 +176,24 @@ async def test_play_url_mime_type_follows_the_url_extension(url: str, expected: 
         (MediaType.TRACK, 198, 4, 198),
         (MediaType.TRACK, None, 4, 4),
         (MediaType.RADIO, None, None, None),
+        (MediaType.TRACK, 198.0, 4.0, 198),
+        (MediaType.TRACK, 198.6, 4.4, 199),
+        (MediaType.TRACK, None, 4.4, 4),
     ],
-    ids=["track_after_a_seek", "stream_length_only", "radio"],
+    ids=[
+        "track_after_a_seek",
+        "stream_length_only",
+        "radio",
+        "whole_number_as_float",
+        "fraction",
+        "fraction_of_stream_length",
+    ],
 )
 async def test_a_stream_gets_the_whole_tracks_duration_also_after_a_seek(
-    media_type: MediaType, duration: int | None, stream_duration: int | None, expected: int | None
+    media_type: MediaType,
+    duration: float | None,
+    stream_duration: float | None,
+    expected: int | None,
 ) -> None:
     """The position reported is the one in the track, so the duration is the track's."""
     player, mass = _player_with_mocked_mass()
@@ -199,7 +212,10 @@ async def test_a_stream_gets_the_whole_tracks_duration_also_after_a_seek(
         url="http://127.0.0.1:8097/single/s1/queue_1/q2/p1.flac", media=media
     )
 
-    assert slimplayer.play_url.call_args.kwargs["metadata"]["duration"] == expected
+    told = slimplayer.play_url.call_args.kwargs["metadata"]["duration"]
+    assert told == expected
+    # slimproto takes whole seconds
+    assert type(told) is type(expected)
 
 
 async def test_play_media_resets_elapsed_anchor() -> None:
@@ -497,6 +513,33 @@ async def test_the_role_follows_the_device_model(
     assert (PlayerFeature.POWER in player.supported_features) is powered_by_client
     client.stop.assert_awaited_once()
     client.power.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("max_sample_rate", "expected_rates"),
+    [
+        (11025, [8000, 11025]),
+        (32000, [8000, 11025, 12000, 16000, 22050, 24000, 32000]),
+        (44100, [44100]),
+        (96000, [44100, 48000, 88200, 96000]),
+        (384000, [44100, 48000, 88200, 96000, 176400, 192000]),
+    ],
+)
+def test_the_sample_rates_go_up_to_the_max_sample_rate_of_the_player(
+    max_sample_rate: int, expected_rates: list[int]
+) -> None:
+    """
+    A player is offered 44.1 kHz and up to its MaxSampleRate, in 16 and 24 bits.
+
+    A player that cannot play 44.1 kHz is offered the lower rates of slimproto instead.
+    """
+    provider = MagicMock(instance_id="squeezelite")
+    provider.mass.config.get_base_protocol_config.return_value = MagicMock()
+    client = MagicMock(device_model="SqueezeLite", max_sample_rate=max_sample_rate)
+
+    player = SqueezelitePlayer(provider, "aa:bb:cc:dd:ee:ff", client)
+
+    assert player.supported_sample_rates == [(sr, bd) for sr in expected_rates for bd in (16, 24)]
 
 
 def _connected_player(device_model: str = "SqueezeLite") -> tuple[SqueezelitePlayer, MagicMock]:

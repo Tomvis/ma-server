@@ -96,6 +96,8 @@ from music_assistant_models.player import DeviceInfo
 from PIL import Image
 
 from music_assistant.constants import (
+    ATTR_ANNOUNCEMENT_HELD_QUEUE,
+    ATTR_ANNOUNCEMENT_IN_PROGRESS,
     CONF_ALLOW_AUDIO_ANALYSIS,
     CONF_ENTRY_CROSSFADE_DIFFERENT_SAMPLE_RATES,
     CONF_ENTRY_FLOW_MODE_SAMPLE_RATE,
@@ -321,7 +323,7 @@ def _member_clients(
     return [c for c in clients if provider.multi_channel_player_of(c.client_id) is None]
 
 
-def _known_duration(media: PlayerMedia) -> int | None:
+def _known_duration(media: PlayerMedia) -> float | None:
     """Return the duration of the media in seconds, or None when the player does not know it."""
     # some players report a duration of -1 for a stream without a known length
     return media.duration if media.duration and media.duration > 0 else None
@@ -1564,6 +1566,8 @@ class SendspinPlayer(SendspinBasePlayer):
     _scheduled_item: tuple[str | None, int, int] | None = None
     # Album artwork URL scheduled on the group, and the server-clock time it takes effect.
     _scheduled_artwork: tuple[str | None, int] | None = None
+    # The queue the metadata last published was held for at the position of an announcement.
+    _published_held_queue_id: str | None = None
     playback_session: SendspinPlaybackSession
     # set once the format a client asks for could not be read from its player role
     _requested_format_unreadable: ClassVar[bool] = False
@@ -1955,7 +1959,7 @@ class SendspinPlayer(SendspinBasePlayer):
         position = int(queue.corrected_elapsed_time)
         if queue.current_item is not None and queue.current_item.duration:
             # the position can run past the reported duration, which a seek refuses
-            position = min(position, queue.current_item.duration)
+            position = min(position, int(queue.current_item.duration))
         self.mass.create_task(self.mass.player_queues.seek(queue.queue_id, position))
 
     async def on_config_updated(self) -> None:
@@ -2240,9 +2244,33 @@ class SendspinPlayer(SendspinBasePlayer):
             abort_existing=True,
         )
 
+    def announcement_held(self) -> bool:
+        """Return whether an announcement holds the queue this player plays from."""
+        if self.player is None or not (
+            queue_id := self.player.extra_data.get(ATTR_ANNOUNCEMENT_HELD_QUEUE)
+        ):
+            return False
+        return (
+            self._announcement_held_position_ms(self.mass.player_queues.get(queue_id)) is not None
+        )
+
     def on_queue_updated(self, queue_id: str) -> None:
         """Push the repeat and shuffle state of the queue this player is playing."""
         current_media = self._player_media
+        queue = self.mass.player_queues.get(queue_id)
+        if (
+            current_media is None
+            and queue_id == self._published_held_queue_id
+            and self.synced_to is None
+            and self._announcement_held_position_ms(queue) is None
+        ):
+            # the announcement is over and the music did not come back: clear what was held
+            self.mass.create_task(
+                self.send_current_media_metadata(),
+                task_id=f"sendspin_metadata_{self.protocol_id}",
+                abort_existing=True,
+            )
+            return
         if (
             self.synced_to is not None
             or self._content_takeover_pending
@@ -2251,16 +2279,26 @@ class SendspinPlayer(SendspinBasePlayer):
             or not current_media.queue_item_id
         ):
             return
-        repeat, shuffle = self._queue_repeat_shuffle(self.mass.player_queues.get(queue_id))
+        repeat, shuffle = self._queue_repeat_shuffle(queue)
         self._publish_repeat_shuffle(repeat, shuffle=shuffle)
+        if self._published_held != (self._announcement_held_position_ms(queue) is not None):
+            self.mass.create_task(
+                self.send_current_media_metadata(),
+                task_id=f"sendspin_metadata_{self.protocol_id}",
+                abort_existing=True,
+            )
 
-    async def send_current_media_metadata(self) -> None:
+    async def send_current_media_metadata(self) -> None:  # noqa: PLR0915
         """Send the current media metadata to the sendspin group."""
         if not self.available or self._content_takeover_pending:
             return
         generation = self._metadata_generation
         current_media = self._player_media
         if current_media is None:
+            if self._published_held and self.announcement_held():
+                # the clip of an announcement ended and the music is not back yet: the held
+                # track stays on the clients instead of an empty one
+                return
             async with self._metadata_lock:
                 await self._clear_current_media_metadata(generation=generation)
             return
@@ -2305,9 +2343,11 @@ class SendspinPlayer(SendspinBasePlayer):
         track_progress = metadata.track_progress
         if track_progress is None:
             return
-        metadata, timestamp_us = self._timeline_anchored(
+        metadata, timestamp_us, held_ms = self._held_or_anchored(
             metadata, queue, queue_item, is_playing=is_playing
         )
+        if held_ms is not None:
+            track_progress, is_playing = held_ms, False
 
         if not self._metadata_publish_allowed(generation):
             return
@@ -2318,12 +2358,15 @@ class SendspinPlayer(SendspinBasePlayer):
 
             if (controller_role := self._controller_role) is not None:
                 duration = _known_duration(current_media)
-                controller_role.set_seek_max_ms(int(duration * 1000) if duration else None)
+                controller_role.set_seek_max_ms(round(duration * 1000) if duration else None)
             if (metadata_role := self._metadata_role) is not None:
                 metadata_role.set_metadata(metadata, timestamp_us=timestamp_us)
                 self._published_item = (current_media.uri, current_media.queue_item_id)
                 self._published_metadata = metadata
                 self._published_effective_us = timestamp_us
+                self._published_held_queue_id = (
+                    current_media.source_id if held_ms is not None else None
+                )
                 # this metadata replaces the scheduled metadata
                 self._scheduled_item = None
         self.on_upcoming_item_changed()
@@ -2655,6 +2698,44 @@ class SendspinPlayer(SendspinBasePlayer):
     def _player_playing(self) -> bool:
         """Return whether the player this protocol is attached to is playing."""
         return self.player is not None and self.player.playback_state == PlaybackState.PLAYING
+
+    @property
+    def _published_held(self) -> bool:
+        """Return whether the metadata last published was held at the position of an announcement."""
+        return self._published_held_queue_id is not None
+
+    @staticmethod
+    def _announcement_held_position_ms(queue: PlayerQueue | None) -> int | None:
+        """Return the position in ms an announcement holds the queue at, None if it does not."""
+        if queue is None or not queue.extra_attributes.get(ATTR_ANNOUNCEMENT_IN_PROGRESS):
+            return None
+        return max(0, int(queue.elapsed_time * 1000))
+
+    def _held_or_anchored(
+        self,
+        metadata: Metadata,
+        queue: PlayerQueue | None,
+        queue_item: QueueItem | None,
+        *,
+        is_playing: bool,
+    ) -> tuple[Metadata, int | None, int | None]:
+        """
+        Return the metadata to publish, the server-clock time it takes effect at and the held position.
+
+        :param metadata: The metadata of the track as the player plays it.
+        :param queue: The queue the track plays from.
+        :param queue_item: The queue item of the track.
+        :param is_playing: Whether the player is playing.
+        """
+        held_ms = self._announcement_held_position_ms(queue)
+        if held_ms is None:
+            metadata, timestamp_us = self._timeline_anchored(
+                metadata, queue, queue_item, is_playing=is_playing
+            )
+            return metadata, timestamp_us, None
+        # the clip of an announcement plays on the device: the track stands still where
+        # the music resumes from, instead of counting along with the clip
+        return replace(metadata, track_progress=held_ms, playback_speed=0), None, held_ms
 
     def _media_identity(self) -> tuple[object, ...] | None:
         """Return the current media values that trigger on_player_media_updated when changed."""
@@ -3203,11 +3284,11 @@ class SendspinPlayer(SendspinBasePlayer):
             if track.album is not None:
                 # ItemMapping.year is usually unset; prefer the full Album's year.
                 year = (full_album.year if full_album is not None else None) or track.album.year
-        track_duration = _known_duration(current_media) or 0
+        track_duration_ms = round((_known_duration(current_media) or 0) * 1000)
         is_playing = self._player_playing
         track_progress = self._compute_track_progress_ms(current_media, is_playing=is_playing)
-        if track_duration:
-            track_progress = min(track_progress, int(track_duration * 1000))
+        if track_duration_ms:
+            track_progress = min(track_progress, track_duration_ms)
         queue_track, total_tracks = _queue_position(queue)
 
         return Metadata(
@@ -3220,7 +3301,7 @@ class SendspinPlayer(SendspinBasePlayer):
             album_track=track_number,
             queue_track=queue_track,
             total_tracks=total_tracks,
-            track_duration=track_duration * 1000,
+            track_duration=track_duration_ms,
             track_progress=track_progress,
             playback_speed=1000 if is_playing else 0,
         )
@@ -3248,6 +3329,7 @@ class SendspinPlayer(SendspinBasePlayer):
         self.last_sent_artist_artwork_url = None
         self._published_item = None
         self._published_metadata = None
+        self._published_held_queue_id = None
         self._published_effective_us = None
         self._scheduled_item = None
         self._scheduled_artwork = None
@@ -3321,6 +3403,8 @@ class SendspinPlayer(SendspinBasePlayer):
             queue_item = self.mass.player_queues.get_item(
                 current_media.source_id, current_media.queue_item_id
             )
+        if self._announcement_held_position_ms(queue) is not None:
+            return
         is_playing = self._player_playing
         track_progress = self._compute_track_progress_ms(current_media, is_playing=is_playing)
         await self._send_beat_schedule(
@@ -3510,6 +3594,9 @@ class SendspinPlayer(SendspinBasePlayer):
         if media.source_id and media.queue_item_id:
             queue = self.mass.player_queues.get(media.source_id)
             queue_item = self.mass.player_queues.get_item(media.source_id, media.queue_item_id)
+        if self._announcement_held_position_ms(queue) is not None:
+            # the timeline now is the one of the clip, the track stands still where it is held
+            return
         # Drop the stored timestamp: the position from the timeline counts as of now.
         base = replace(published, timestamp_us=None)
         metadata, timestamp_us = self._timeline_anchored(
@@ -3530,6 +3617,7 @@ class SendspinPlayer(SendspinBasePlayer):
             metadata_role.set_metadata(metadata, timestamp_us=timestamp_us)
             self._published_metadata = metadata
             self._published_effective_us = timestamp_us
+            self._published_held_queue_id = None
             self._scheduled_item = None
         self.on_upcoming_item_changed()
 

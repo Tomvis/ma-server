@@ -697,7 +697,8 @@ def calculate_content_length(
     :param fmt: The audio format to estimate size for.
     :param seconds: Duration in seconds.
     """
-    pcm_size = int(fmt.sample_rate * (fmt.bit_depth / 8) * fmt.channels * seconds)
+    # whole frames: a length with a fraction of a second would else end inside one
+    pcm_size = int(fmt.sample_rate * seconds) * (fmt.bit_depth // 8) * fmt.channels
     if fmt.content_type.is_pcm():
         return pcm_size
     if fmt.content_type == ContentType.WAV:
@@ -817,7 +818,7 @@ PROBED_DURATION_CACHE_PROVIDER = "audio"
 PROBED_DURATION_CACHE_EXPIRATION = 365 * 86400  # 1 year
 
 
-async def get_probed_duration(mass: MusicAssistant, uri: str) -> int | None:
+async def get_probed_duration(mass: MusicAssistant, uri: str) -> float | None:
     """
     Get the duration determined during an earlier playback of the given item, if any.
 
@@ -828,7 +829,7 @@ async def get_probed_duration(mass: MusicAssistant, uri: str) -> int | None:
     :param uri: The media item URI (e.g. "overcast--1://podcast_episode/abc").
     :return: The duration in seconds, or None if the item was never played.
     """
-    duration: int | None = await mass.cache.get(
+    duration: float | None = await mass.cache.get(
         uri,
         provider=PROBED_DURATION_CACHE_PROVIDER,
         category=PROBED_DURATION_CACHE_CATEGORY,
@@ -836,7 +837,7 @@ async def get_probed_duration(mass: MusicAssistant, uri: str) -> int | None:
     return duration
 
 
-async def store_probed_duration(mass: MusicAssistant, uri: str, duration: int) -> None:
+async def store_probed_duration(mass: MusicAssistant, uri: str, duration: float) -> None:
     """
     Store the duration of an item that was determined while streaming it.
 
@@ -855,6 +856,50 @@ async def store_probed_duration(mass: MusicAssistant, uri: str, duration: int) -
         provider=PROBED_DURATION_CACHE_PROVIDER,
         category=PROBED_DURATION_CACHE_CATEGORY,
         persistent=True,
+    )
+
+
+MEASURED_DURATION_CACHE_CATEGORY = 52
+MEASURED_DURATION_CACHE_PROVIDER = "audio"
+MEASURED_DURATION_CACHE_EXPIRATION = 365 * 86400  # 1 year
+
+
+async def get_measured_duration(mass: MusicAssistant, uri: str) -> float | None:
+    """
+    Get the exact length an earlier stream measured for the audio of a provider's item, if any.
+
+    Use for an item whose source reports no length of its own.
+
+    :param mass: The MusicAssistant instance (for cache access).
+    :param uri: The uri of the provider's own item (e.g. "spotify--1://track/abc").
+    :return: The length in seconds, or None if no length was measured for the item.
+    """
+    duration: float | None = await mass.cache.get(
+        uri,
+        provider=MEASURED_DURATION_CACHE_PROVIDER,
+        category=MEASURED_DURATION_CACHE_CATEGORY,
+    )
+    return duration
+
+
+async def store_measured_duration(mass: MusicAssistant, uri: str, duration: float) -> None:
+    """
+    Store the exact length of the audio of a provider's item, measured by decoding it to its end.
+
+    A length that is stored already is not written again.
+
+    :param mass: The MusicAssistant instance (for cache access).
+    :param uri: The uri of the provider's own item (e.g. "spotify--1://track/abc").
+    :param duration: The length in seconds.
+    """
+    if await get_measured_duration(mass, uri) == duration:
+        return
+    await mass.cache.set(
+        uri,
+        duration,
+        expiration=MEASURED_DURATION_CACHE_EXPIRATION,
+        provider=MEASURED_DURATION_CACHE_PROVIDER,
+        category=MEASURED_DURATION_CACHE_CATEGORY,
     )
 
 
