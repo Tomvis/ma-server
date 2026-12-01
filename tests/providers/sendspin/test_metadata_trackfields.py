@@ -53,6 +53,7 @@ def _player(
         shuffle_enabled=False,
         current_index=current_index,
         items=queue_items,
+        extra_attributes={},
     )
     queue_item = SimpleNamespace(
         media_item=SimpleNamespace(
@@ -82,6 +83,9 @@ def _player(
     )
     # upstream 2.11.0.dev2026112003 anchors the progress to the timeline: not what these pin
     player._timeline_anchored = Mock(side_effect=lambda metadata, *_a, **_k: (metadata, 0))
+    # upstream 2.11.0.dev2026120103 holds the position during an announcement first
+    player._announcement_held_position_ms = SendspinPlayer._announcement_held_position_ms
+    player._held_or_anchored = SendspinPlayer._held_or_anchored.__get__(player, SendspinPlayer)
     metadata_role = Mock()
     player._metadata_role = metadata_role
     return player, metadata_role
