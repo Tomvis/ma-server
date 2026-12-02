@@ -2128,6 +2128,7 @@ class AlbumsController(MediaControllerBase[Album]):
                 track=source,
             )
             db_track.disc_number = source.disc_number
+            db_track.disc_subtitle = source.disc_subtitle
             db_track.track_number = source.track_number
         assembled = _drop_renamed_copies(album_listing(db_items, listings), db_items)
         assembled = _drop_finer_splits(assembled, db_items, listings)
@@ -2891,6 +2892,7 @@ class AlbumsController(MediaControllerBase[Album]):
                 "track_id": db_track_id,
                 "track_number": track.track_number,
                 "disc_number": track.disc_number,
+                "disc_subtitle": track.disc_subtitle,
             },
         )
 

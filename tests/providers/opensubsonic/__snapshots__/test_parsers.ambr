@@ -70,6 +70,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 1,
+    'disc_subtitle': None,
     'duration': 178,
     'external_ids': list([
       list([
@@ -3483,6 +3484,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 0,
+    'disc_subtitle': None,
     'duration': 0,
     'external_ids': list([
       list([
@@ -3789,6 +3791,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 0,
+    'disc_subtitle': None,
     'duration': 0,
     'external_ids': list([
       list([
@@ -3974,6 +3977,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 0,
+    'disc_subtitle': None,
     'duration': 0,
     'external_ids': list([
       list([
@@ -4280,6 +4284,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 0,
+    'disc_subtitle': None,
     'duration': 0,
     'external_ids': list([
       list([
@@ -4442,6 +4447,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 1,
+    'disc_subtitle': None,
     'duration': 178,
     'external_ids': list([
       list([
@@ -4725,6 +4731,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 1,
+    'disc_subtitle': None,
     'duration': 178,
     'external_ids': list([
       list([
@@ -4887,6 +4894,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 1,
+    'disc_subtitle': None,
     'duration': 178,
     'external_ids': list([
       list([
@@ -5170,6 +5178,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 1,
+    'disc_subtitle': None,
     'duration': 178,
     'external_ids': list([
       list([

@@ -101,7 +101,11 @@ CONF_BOUND_ACCOUNT_ID: Final[str] = "bound_account_id"
 # 75: upstream took 74 (media_progress.podcast_item_id), gated at "prev_version <= 73".
 # This branch was already stamped 74, so it is widened to "<= 74" and the version moved
 # to 75.
-DB_SCHEMA_VERSION: Final[int] = 75
+#
+# 76: upstream took 75 (album_tracks.disc_subtitle), gated at "prev_version <= 74".
+# This branch was already stamped 75, so it is widened to "<= 75" and the version moved
+# to 76.
+DB_SCHEMA_VERSION: Final[int] = 76
 # headroom kept free on top of what moving the audio analysis out of library.db writes
 DB_FREE_SPACE_MARGIN: Final[int] = 100 * 1024 * 1024
 

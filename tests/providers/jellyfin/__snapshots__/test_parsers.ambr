@@ -554,6 +554,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 1,
+    'disc_subtitle': None,
     'duration': 272,
     'external_ids': list([
     ]),
@@ -673,6 +674,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 0,
+    'disc_subtitle': None,
     'duration': 577,
     'external_ids': list([
     ]),
@@ -770,6 +772,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 1,
+    'disc_subtitle': None,
     'duration': 246,
     'external_ids': list([
     ]),
@@ -905,6 +908,7 @@
     'audio_metadata': None,
     'date_added': None,
     'disc_number': 1,
+    'disc_subtitle': None,
     'duration': 224,
     'external_ids': list([
       list([

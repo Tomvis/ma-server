@@ -103,6 +103,8 @@ mypy 2>&1 | grep <your path>     # must report nothing for your own files
 `git commit --no-verify` is consequently expected on this branch. Ruff, codespell and every
 other hook DO pass tree-wide, so a failure from any of them is genuinely yours.
 
+When the developer has the [end-to-end test lab](https://github.com/music-assistant/end-to-end-test-lab), its [`docs/pr-gate.md`](https://github.com/music-assistant/end-to-end-test-lab/blob/main/docs/pr-gate.md) maps the changed files to the lab runs a PR needs.
+
 ## Provider Development
 
 Providers are modular: music (sources), player (speakers), metadata (art/lyrics), plugin (extras). See `_demo_*_provider` directories for annotated templates when creating new providers.
