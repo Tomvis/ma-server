@@ -61,7 +61,9 @@ def _player(
             track_number=track_number,
             album=None,
             artists=[],
-        )
+        ),
+        # upstream 2.11.0.dev2026120203 reads playback_speed from the queue item
+        extra_attributes={},
     )
     player.mass = Mock(
         player_queues=Mock(get=Mock(return_value=queue), get_item=Mock(return_value=queue_item))

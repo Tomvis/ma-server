@@ -47,6 +47,7 @@ def _tags() -> Any:
         year=None,
         album_type=AlbumType.ALBUM,
         filename="track.flac",
+        critical_reception=None,  # fork tag field (AMG/TPS reception)
     )
 
 
