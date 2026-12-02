@@ -29,8 +29,9 @@ def test_an_episode_publishes_its_own_speed(is_playing: bool, playback_speed: in
         "QueueItem", SimpleNamespace(media_item=None, extra_attributes={"playback_speed": 1.5})
     )
 
+    # Fork: the trackfields builder takes the queue too; None = no queue position.
     metadata = SendspinPlayer._build_current_media_metadata(
-        player, media, queue_item, is_playing=is_playing
+        player, media, queue_item, None, is_playing=is_playing
     )
 
     assert metadata.playback_speed == playback_speed
