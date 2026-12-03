@@ -78,7 +78,8 @@ def _player(
     player._metadata_publish_allowed = Mock(return_value=True)
     player._metadata_lock = asyncio.Lock()
     player._controller_role = None
-    player._queue_repeat_shuffle = SendspinPlayer._queue_repeat_shuffle
+    # upstream 2.11.0.dev2026120303 reads repeat/shuffle from what plays: not what these pin
+    player._repeat_shuffle = Mock(return_value=(None, False))
     player._publish_repeat_shuffle = Mock()
     player._build_current_media_metadata = lambda *args, **kwargs: (
         SendspinPlayer._build_current_media_metadata(player, *args, **kwargs)
