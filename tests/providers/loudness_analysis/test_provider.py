@@ -649,7 +649,8 @@ def _wire_playback_analysis(
     controller._database_ready = True
 
     ffmpeg = MagicMock()
-    for method in ("start", "write", "write_eof", "wait", "close"):
+    # the fork waits through wait_with_timeout() (hang guard), not bare wait()
+    for method in ("start", "write", "write_eof", "wait", "wait_with_timeout", "close"):
         setattr(ffmpeg, method, AsyncMock())
     ffmpeg.closed = False
     ffmpeg.log_history = []
@@ -748,6 +749,7 @@ async def test_replaygain_tag_waits_for_the_end_of_a_session_stored_at_the_cap(
     cast("MagicMock", provider.mass).streams.audio_analysis.set_audio_analysis = set_analysis
     session_data, streamdetails = _make_session_data()
     streamdetails.path = "/books/long.m4b"
+    streamdetails.stream_type = StreamType.LOCAL_FILE  # fork: only local files are written
     session_data.chunks_received = MAX_DURATION_SECONDS - 1
     provider._data["sess"] = session_data
     provider._sessions["sess"] = AnalysisSessionData(

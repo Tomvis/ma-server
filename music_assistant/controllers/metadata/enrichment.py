@@ -133,24 +133,6 @@ class MetadataEnrichmentMixin:
         @property
         def link_providers_via_musicbrainz(self) -> bool: ...  # noqa: D102
 
-    async def _prefer_local_genres(
-        self, media_type: MediaType, item_id: str, has_local_genres: bool
-    ) -> bool:
-        """
-        Return whether online genres must not be merged on top of source-supplied ones.
-
-        Propagation-derived genres also count as a local source, so they survive
-        metadata refreshes.
-
-        :param media_type: Media type of the item being refreshed.
-        :param item_id: Library item id of the item being refreshed.
-        :param has_local_genres: Whether the item already carries genres from a local source.
-        """
-        return bool(self.config.get_value(CONF_PREFER_LOCAL_GENRES)) and (
-            has_local_genres
-            or await self.mass.music.genres.has_derived_genre_mappings(media_type, item_id)
-        )
-
     async def follow_musicbrainz_relink(self, artist: Artist) -> Artist:
         """
         Move a library artist to another MusicBrainz artist when its own pages now lead there.
@@ -192,6 +174,24 @@ class MetadataEnrichmentMixin:
             int(artist.item_id), new_mbid
         )
         return await self.mass.music.artists.get_library_item(artist_id)
+
+    async def _prefer_local_genres(
+        self, media_type: MediaType, item_id: str, has_local_genres: bool
+    ) -> bool:
+        """
+        Return whether online genres must not be merged on top of source-supplied ones.
+
+        Propagation-derived genres also count as a local source, so they survive
+        metadata refreshes.
+
+        :param media_type: Media type of the item being refreshed.
+        :param item_id: Library item id of the item being refreshed.
+        :param has_local_genres: Whether the item already carries genres from a local source.
+        """
+        return bool(self.config.get_value(CONF_PREFER_LOCAL_GENRES)) and (
+            has_local_genres
+            or await self.mass.music.genres.has_derived_genre_mappings(media_type, item_id)
+        )
 
     async def _update_artist_metadata(  # noqa: PLR0915
         self, artist: Artist, force_refresh: bool = False
