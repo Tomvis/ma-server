@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Self
 from unittest.mock import AsyncMock, MagicMock
 
@@ -14,7 +15,7 @@ from music_assistant.providers.opensubsonic.sonic_provider import (
     _nd_album_extras,
 )
 
-from .test_provider import _use_dict_cache
+from .test_provider import _force_cache_miss
 
 RGID = "809cb66e-5ba7-4600-a6e6-32c0822fdc38"
 
@@ -200,11 +201,13 @@ async def test_get_album_applies_extras(
     """A single album fetch reads its DR and release-group id from the native API too."""
     parsed = MagicMock()
     monkeypatch.setattr(sonic_provider, "parse_album", lambda *_a: parsed)
-    _use_dict_cache(provider)
+    # a MagicMock album is not JSON: a no-op store, awaited so it cannot leak into later tests
+    tasks = _force_cache_miss(provider)
     provider.conn = AsyncMock()
     provider._nd_get = AsyncMock(return_value=_nd_album("a", ["11"], RGID))  # type: ignore[method-assign]
 
     await provider.get_album("a")
+    await asyncio.gather(*tasks)
 
     provider._nd_get.assert_awaited_once_with("/api/album/a")
     assert parsed.metadata.dynamic_range == 11.0
