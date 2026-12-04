@@ -172,7 +172,10 @@ async def test_background_scan_skips_providers_without_tracks(
 
     await controller._run_background_scan()
 
-    find_candidates.assert_awaited_once_with({"tracks": 1}, limit=0)
+    # fork: the background scan caps candidates per run
+    find_candidates.assert_awaited_once_with(
+        {"tracks": 1}, limit=audio_analysis_mod.BACKGROUND_SCAN_MAX_CANDIDATES_PER_RUN
+    )
 
 
 @pytest.mark.asyncio

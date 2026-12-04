@@ -65,7 +65,8 @@ async def ctrl(tmp_path: pathlib.Path) -> AsyncGenerator[AudioAnalysisController
         FS: _music_provider(FS, "filesystem_local", streaming=False),
         SPOTIFY: _music_provider(SPOTIFY, "spotify", streaming=True),
     }
-    mass.get_provider = MagicMock(side_effect=providers.get)
+    # fork: set_audio_analysis looks the provider up with provider_type=MusicProvider
+    mass.get_provider = MagicMock(side_effect=lambda pid, **_kw: providers.get(pid))
     loudness_provider = MagicMock(spec=AudioAnalysisProvider)
     loudness_provider.domain = LOUDNESS_ANALYSIS_DOMAIN
     loudness_provider.available = True
