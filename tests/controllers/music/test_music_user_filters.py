@@ -1023,10 +1023,9 @@ async def test_start_sync_covers_music_sources_hidden_from_the_admin(
 ) -> None:
     """music/sync is admin-only, so it syncs every instance, not just the caller's (MUSIC-32)."""
     mock_get_user.return_value = _user("admin", UserRole.ADMIN)
-    music_a = _make_prov("m_a", ProviderType.MUSIC)
-    music_b = _make_prov("m_b", ProviderType.MUSIC)
     # start_sync keeps only MusicProvider instances (upstream's syncable filter)
-    music_a.__class__ = music_b.__class__ = MusicProvider
+    music_a = Mock(spec=MusicProvider, instance_id="m_a", type=ProviderType.MUSIC)
+    music_b = Mock(spec=MusicProvider, instance_id="m_b", type=ProviderType.MUSIC)
 
     controller = MusicController.__new__(MusicController)
     controller.mass = Mock()
