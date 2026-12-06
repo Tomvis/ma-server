@@ -79,6 +79,8 @@ def _fake_cast(
 
     fake.cc.socket_client.receiver_controller.launch_app = launch_app
     fake._log_launch_failure = partial(ChromecastPlayer._log_launch_failure, fake)
+    fake._start_app = partial(ChromecastPlayer._start_app, fake)
+    fake._launch_chime_audible = partial(ChromecastPlayer._launch_chime_audible, fake)
     return fake
 
 

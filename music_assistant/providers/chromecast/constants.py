@@ -18,6 +18,10 @@ DASHBOARD_NAMESPACE = "urn:x-cast:io.music-assistant.cast"
 # Seconds to wait for a Cast receiver to acknowledge an app launch.
 APP_LAUNCH_TIMEOUT = 30.0
 
+# Seconds a speaker is kept muted after an app launched on it, so the start chime a Google
+# speaker plays then, which has no setting to turn it off, ends unheard.
+LAUNCH_CHIME_SECONDS = 2.0
+
 # Seconds the receiver app is kept running after playback stopped, so a
 # follow-up command can reuse the Cast session instead of starting a new one.
 APP_QUIT_DELAY = 10.0

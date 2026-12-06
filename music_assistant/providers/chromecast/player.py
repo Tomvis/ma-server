@@ -29,7 +29,7 @@ from music_assistant_models.enums import (
 from music_assistant_models.errors import PlayerUnavailableError
 from music_assistant_models.player import PlayerSource
 from pychromecast import IDLE_APP_ID
-from pychromecast.const import CAST_TYPE_CHROMECAST
+from pychromecast.const import CAST_TYPE_AUDIO, CAST_TYPE_CHROMECAST
 from pychromecast.controllers.media import (
     MEDIA_PLAYER_ERROR_CODES,
     STREAM_TYPE_BUFFERED,
@@ -61,6 +61,7 @@ from .constants import (
     CONF_ENTRY_SAMPLE_RATES_CAST_GROUP,
     CONF_USE_MASS_APP,
     DASHBOARD_KEEPALIVE_SUFFIXES,
+    LAUNCH_CHIME_SECONDS,
     MASS_APP_ID,
     SECTION_START_TOLERANCE,
     SENDSPIN_CAST_APP_ID,
@@ -646,6 +647,30 @@ class ChromecastPlayer(PlayerProtocol):
         if self.cc.app_id == app_id and not self.app_quit_sent:
             return  # the configured receiver app is already active
 
+        # an idle Google speaker plays a start chime when an app launches on it, which no
+        # setting turns off: launch muted and unmute once the chime has ended
+        silence_chime = self._launch_chime_audible()
+        if silence_chime:
+            await asyncio.to_thread(self.cc.set_volume_muted, True)
+        try:
+            await self._start_app(app_id)
+            if silence_chime:
+                await asyncio.sleep(LAUNCH_CHIME_SECONDS)
+        finally:
+            if silence_chime:
+                await asyncio.to_thread(self.cc.set_volume_muted, False)
+
+    def _launch_chime_audible(self) -> bool:
+        """Whether launching an app would play the speaker's start chime out loud."""
+        return (
+            self.cast_info.cast_type == CAST_TYPE_AUDIO
+            and self.cc.app_id in (None, IDLE_APP_ID)
+            and self.cc.status is not None
+            and self.cc.status.volume_muted is False
+        )
+
+    async def _start_app(self, app_id: str) -> None:
+        """Launch the given receiver app and wait until it runs."""
         event = asyncio.Event()
         launched = False
 
