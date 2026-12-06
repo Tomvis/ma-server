@@ -70,7 +70,7 @@ RUN rm -rf /app/venv/lib/python3.14/site-packages/aiosendspin \
 COPY aiosendspin_overlay/ \
      /app/venv/lib/python3.14/site-packages/aiosendspin/
 COPY aiosendspin_dist_info_overlay/ \
-     /app/venv/lib/python3.14/site-packages/aiosendspin-12.1.0+trackfields.dist-info/
+     /app/venv/lib/python3.14/site-packages/aiosendspin-12.1.1+trackfields.dist-info/
 
 # The 2.9.0/py3.14 base now ships everything the rating branch needs beyond
 # the overlays: libportaudio2 plus the former pip deltas (torch/torchaudio
