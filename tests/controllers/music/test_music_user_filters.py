@@ -41,6 +41,7 @@ from music_assistant.helpers.throttle_retry import (
     request_priority,
 )
 from music_assistant.mass import MusicAssistant
+from music_assistant.models.music_provider import MusicProvider
 from music_assistant.models.provider import Provider
 from tests.common import set_music_source_access
 
@@ -1024,6 +1025,8 @@ async def test_start_sync_covers_music_sources_hidden_from_the_admin(
     mock_get_user.return_value = _user("admin", UserRole.ADMIN)
     music_a = _make_prov("m_a", ProviderType.MUSIC)
     music_b = _make_prov("m_b", ProviderType.MUSIC)
+    # start_sync keeps only MusicProvider instances (upstream's syncable filter)
+    music_a.__class__ = music_b.__class__ = MusicProvider
 
     controller = MusicController.__new__(MusicController)
     controller.mass = Mock()

@@ -3012,6 +3012,7 @@ class AlbumsController(MediaControllerBase[Album]):
             item_id=db_row["item_id"],
             date_added=datetime.fromtimestamp(db_row["timestamp_added"], tz=UTC),
             provider_mappings=self._parse_sync_details_mappings(db_row),
+            images=self._parse_sync_details_images(db_row),
             listen_later=bool(db_row["listen_later"]),
             critical_reception=CriticalReception.from_dict(json_loads(raw_cr)) if raw_cr else None,
             dynamic_range=db_row["dynamic_range"],

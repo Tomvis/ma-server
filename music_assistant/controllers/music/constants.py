@@ -105,7 +105,11 @@ CONF_BOUND_ACCOUNT_ID: Final[str] = "bound_account_id"
 # 76: upstream took 75 (album_tracks.disc_subtitle), gated at "prev_version <= 74".
 # This branch was already stamped 75, so it is widened to "<= 75" and the version moved
 # to 76.
-DB_SCHEMA_VERSION: Final[int] = 76
+#
+# 77: upstream took 76 (lossless audio format stored on Spotify mappings), gated at
+# "prev_version <= 75". This branch was already stamped 76, so it is widened to "<= 76"
+# and the version moved to 77.
+DB_SCHEMA_VERSION: Final[int] = 77
 # headroom kept free on top of what moving the audio analysis out of library.db writes
 DB_FREE_SPACE_MARGIN: Final[int] = 100 * 1024 * 1024
 
@@ -134,6 +138,9 @@ CACHE_CATEGORY_MISSING_ALBUM_COPIES: Final[int] = 14
 MISSING_ALBUM_COPY_CACHE_EXPIRATION: Final[int] = 7 * 24 * 3600
 # how long an assembled listing is served without asking the providers again
 LISTING_CACHE_EXPIRATION: Final[int] = 15 * 60
+# how many next pages one request for a page of a listing may fetch from its source, so a page
+# that the filters empty does not end the scrolling early
+MAX_LISTING_EXTENSIONS: Final[int] = 2
 # a browse folder can show what is live right now, so it is kept just long enough to page
 # through it
 BROWSE_CACHE_EXPIRATION: Final[int] = 2 * 60
