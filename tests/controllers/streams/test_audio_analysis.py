@@ -741,7 +741,7 @@ async def test_run_background_scan_survives_a_failing_track(
     controller = _make_controller()
     monkeypatch.setattr(controller, "_get_scan_concurrency", lambda: 2)
 
-    p1 = _make_aa_provider("prov-1", available=True)
+    p1 = _make_aa_provider("prov-1")
     p1.domain = "p1"
     p1.start_analysis = AsyncMock(return_value=True)
     monkeypatch.setattr(
