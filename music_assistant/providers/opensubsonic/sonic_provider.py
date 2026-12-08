@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from contextlib import suppress
 from datetime import datetime, timedelta
@@ -827,6 +828,7 @@ class OpenSonicProvider(MusicProvider):
         async for episode in self.get_podcast_episodes(podcast_id):
             if episode.item_id == prov_episode_id:
                 return episode
+            await asyncio.sleep(0)  # yield to eventloop
         msg = f"Episode {prov_episode_id} not found"
         raise MediaNotFoundError(msg)
 

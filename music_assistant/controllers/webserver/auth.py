@@ -31,6 +31,7 @@ from music_assistant_models.errors import (
     InsufficientPermissions,
     InvalidDataError,
     RateLimited,
+    SetupFailedError,
 )
 from yarl import URL
 
@@ -2228,9 +2229,13 @@ class AuthenticationManager:
                 prev_version = int(db_row["value"])
             else:
                 prev_version = DB_SCHEMA_VERSION
-        except KeyError, TypeError, ValueError, sqlite3.Error:
-            # settings table doesn't exist yet or other error
-            prev_version = 0
+        except (TypeError, ValueError, sqlite3.Error) as err:
+            # migrating from an unknown version could delete all users, so stop instead
+            msg = (
+                "Could not read the schema version of the auth database "
+                f"({self.database.db_path}): {err}. Nothing was changed."
+            )
+            raise SetupFailedError(msg) from err
 
         # Perform migration if needed
         if prev_version < DB_SCHEMA_VERSION:
