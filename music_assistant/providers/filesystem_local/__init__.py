@@ -4037,7 +4037,7 @@ class LocalFileSystemProvider(MusicProvider):
         )
         return sound_effect
 
-    async def _parse_album(  # noqa: PLR0912
+    async def _parse_album(
         self,
         track_path: str,
         track_tags: AudioTags,
