@@ -13,7 +13,6 @@ from music_assistant_models.enums import (
     ConfigEntryType,
     MediaType,
     StreamType,
-    VolumeNormalizationMode,
 )
 
 from music_assistant.constants import LOUDNESS_MEASUREMENT_MIN_LUFS
@@ -237,14 +236,11 @@ class LoudnessAnalysisProvider(AudioAnalysisProvider):
         audio_format: AudioFormat,
     ) -> bool:
         """Prepare provider state for a new analysis session."""
-        # skip when nothing here normalizes on our side: the player opted out, or the
-        # source levelled the audio itself and measuring its output would store that
-        # level as the track's own. The nightly background job picks the measurement
-        # up if it is ever needed
-        if streamdetails.volume_normalization_mode in (
-            VolumeNormalizationMode.DISABLED,
-            VolumeNormalizationMode.SOURCE,
-        ):
+        # skip when nothing here normalizes on our side, not even once measured: the player
+        # opted out, the method is Disabled, or the source levelled the audio itself and
+        # measuring its output would store that level as the track's own. The nightly
+        # background job picks the measurement up if it is ever needed
+        if not self.mass.streams.audio.volume_normalization_applies(streamdetails):
             return False
         # a music provider already supplied this track's loudness; measuring it again
         # would be wasted work (the provider value wins during playback anyway)

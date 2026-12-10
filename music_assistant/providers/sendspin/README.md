@@ -162,7 +162,7 @@ A client that only reaches the Music Assistant webserver, such as the web player
 | The same route behind Home Assistant Ingress | Music Assistant is opened from Home Assistant | Home Assistant signs the request in, so the client sends no token |
 | The `sendspin` data channel of a remote access session | The client connects over [remote access](../../controllers/webserver/README.md#remote-access-webrtc) | The user signed in on that session's API channel. A data channel opened before that sign-in is connected once it is done, and closed when it does not come within 10 seconds |
 
-A client adds `"client_id": "<web player id>"` to its auth message to announce its web player, which makes that player available to its own session. Over Ingress it also adds `"ingress_client_key"`, the same key it passes on its API connection.
+The player that connects over such a connection is made available to the API connections of the same browser or app: the ones signed in with the same access token, or the API channel of the same remote access session. Over Ingress, where the client sends no token, it tells which browser it is with `{"type": "auth", "ingress_client_key": "<key>"}` as its first message, the same key it passes on its API connection. [The webserver README](../../controllers/webserver/README.md#browser-and-app-players) describes how.
 
 The webserver forwards the connection with the roles its user may use. The `controller` role, which carries the playback commands, is left out for a user who may not control players (such as a guest). Such a player still plays and shows what is playing.
 
@@ -176,7 +176,7 @@ A browser connects through the webserver and signs in with its first message:
 const socket = new WebSocket("ws://192.168.1.100:8095/sendspin");
 
 socket.onopen = () => {
-  socket.send(JSON.stringify({ type: "auth", token: accessToken, client_id: playerId }));
+  socket.send(JSON.stringify({ type: "auth", token: accessToken }));
 };
 
 socket.onmessage = (event) => {
@@ -346,7 +346,9 @@ External players are registered programmatically via `server_api.register_extern
 3. The Sendspin provider creates a `SendspinPlayer` for this client, with the id of the bridged protocol as its underlying protocol
 4. That Sendspin protocol is a derived audio protocol: it attaches to the player of the protocol it rides on, also while that protocol is away (through the player its record names), and is an available output only while that protocol is attached
 
-A client whose record says it rides on another protocol is that bridge again when it connects before its bridge is set up, as the Sendspin Cast receiver app does after a restart: it is no browser player of its own then, although it reports as one.
+A client whose record says it rides on another protocol is that bridge again when it connects before its bridge is set up, as the Sendspin Cast receiver app before sendspin-js 6 did after a restart: it is no browser player of its own then, although it reports as one.
+
+The Sendspin Cast receiver app on sendspin-js 6 connects encrypted under its own key, which it creates on each launch, and cannot take the bridge client id. The Chromecast bridge asks the app for that key and its pairing token after each launch and when it finds the app running, and hands both to `bind_bridge_receiver`. It takes over an app it finds running only when the app reports the key stored for it, so an app another server launched is left alone until this server launches its own. The provider binds the key to the bridge client in aiosendspin (`bind_external_player_key`), so the app's connections are that client, and pairs the app with its token as soon as it connects (`BridgeReceiverAutoPairer`), so it plays with "Allow legacy clients" off. The pairing record stays under the key, which the provider stores with the output (`bridge_receiver_key`): a new key drops the record of the one before, also after a restart, and the record goes when the bridge is removed for good. The bridge reports the app ready only once its connection is paired.
 
 The bridge managers (`SendspinBridgeManagerBase` in `bridge_manager.py`, subclassed by the AirPlay, squeezelite and Chromecast bridges) keep a bridge for the protocol that carries the Sendspin output of its player, for as long as that protocol is attached and the output is switched on. The interface they offer the bridged providers takes the protocol id of the bridged protocol.
 
@@ -354,7 +356,7 @@ A player has one Sendspin output, however many of its protocols can be bridged: 
 
 A device has one output also while its protocols sit on two players: a bridge gets no output of its own while another player has the client id it would register under, in either form of the MAC address of the device, as a stored output or as the client of its bridge. It takes the id once that player lets go of it, such as when that player is removed for good. A player removed while none of its protocols is loaded (its device away since the start) wakes nobody: the other player takes the id at its next evaluation, such as when one of its protocols reconnects. Two players that each have an output of the device stored keep both; whichever bridge registers first has the device while it holds the client, and the other waits for it. Unlinking the protocol that carries the output from its player moves the record along, as every protocol riding on it moves.
 
-Which protocol carries the output is decided in one place (`select_carrier`): the first in `BRIDGE_ORDER` (squeezelite, AirPlay, Chromecast) that holds it. A protocol the user has switched on holds the output when its manager says it qualifies while it is attached, and when it is the stored carrier while it is away or its provider still loads. So a speaker that is merely off keeps its place, while a protocol the user switched off, or whose provider is disabled, lets the next one take the output over. A protocol that never carried the output holds no place while it is away, because whether it qualifies is only known with its device there.
+Which protocol carries the output is decided in one place (`select_carrier`): the one that holds it with the best (lowest) `bridge_priority`, which each `SendspinBridgeManagerBase` subclass declares (squeezelite 10, AirPlay 20, Chromecast 30, 100 when a manager declares none). A protocol whose provider still loads comes first, as its priority is only known once its provider is loaded. A protocol the user has switched on holds the output when its manager says it qualifies while it is attached, and when it is the stored carrier while it is away or its provider still loads. So a speaker that is merely off keeps its place, while a protocol the user switched off, or whose provider is disabled, lets the next one take the output over. A protocol that never carried the output holds no place while it is away, because whether it qualifies is only known with its device there.
 
 A hand-over never removes or creates the record. Under a lock per player, one step without a suspension lets the record follow its carrier (the carrier it names, the static delay of that carrier and what Chromecast asks for, below); then the bridge of the carrier before stops and the bridge of the new one registers under the same client id. The static delay is kept per carrier: the delay set for the carrier before is put aside in the record (`sendspin_bridge_static_delays`, by protocol id), and the one set while the new carrier had the output before comes back; without one, the default of the new bridge applies.
 
@@ -469,10 +471,11 @@ their channels in order.
   back with the first main speaker. The silent client gets no pipeline and does not count for
   the sample rate of the session.
 - A speaker is away while it is disconnected, and while it is out of the group of its set. One
+  that is unavailable when the set takes its speakers joins once it reports available again. One
   that leaves by itself, as it is unavailable or went to a group of its own, comes back at the
   next playback session, or when it moves back into the group by itself; its switch finds that
-  group also while the set is alone in it. One that the group of another player takes (its
-  switch) is taken back at once.
+  group also while the set is alone in it. The switch of a speaker in its set moves the whole
+  set, and in the group of another player the set follows that player as a member.
 - One volume: a level set on the set goes to every speaker, and a level a speaker reports itself
   goes to the others. A speaker that reports back a level the set sent changes nothing.
 - A speaker can be added to a set (`players/add_multi_channel_speaker`) and removed from it
