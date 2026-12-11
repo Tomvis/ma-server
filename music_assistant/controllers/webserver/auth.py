@@ -1051,6 +1051,7 @@ class AuthenticationManager:
         The Home Assistant system user can not be disabled.
 
         :param user_id: The user ID.
+        :raises InvalidDataError: If the user is the last enabled administrator.
         """
         admin_user = get_current_user()
         if not admin_user:
@@ -1545,6 +1546,7 @@ class AuthenticationManager:
         The Home Assistant system user can not be deleted.
 
         :param user_id: The user ID.
+        :raises InvalidDataError: If the user is the last enabled administrator.
         """
         admin_user = get_current_user()
         if not admin_user:
