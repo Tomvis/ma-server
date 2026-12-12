@@ -366,9 +366,13 @@ class LidarrProvider(PluginProvider):
             raise InvalidDataError(f"Album {item!r} has no usable title")
         if not album.artists or not album.artists[0].name:
             raise InvalidDataError(f"Album {album.name!r} has no usable artist")
-        artist_name = album.artists[0].name
-
-        artist_mbid, release_group_mbid = await self._resolve_mbids(album)
+        artist_name: str = album.artists[0].name
+        artist_mbid: str | None
+        release_group_mbid: str | None
+        if credited := await self._mb_credited_artist(album):
+            artist_mbid, artist_name, release_group_mbid = credited
+        else:
+            artist_mbid, release_group_mbid = await self._resolve_mbids(album)
         if not artist_mbid:
             artist_mbid = await self._artist_mbid_by_name(artist_name)
         if not artist_mbid:
@@ -417,6 +421,64 @@ class LidarrProvider(PluginProvider):
             self.logger.debug("Could not list Lidarr root folders: %s", err)
             return []
         return [ConfigValueOption(str(r["path"]), str(r["path"])) for r in roots if r.get("path")]
+
+    async def _mb_credited_artist(self, album: Album) -> tuple[str, str, str | None] | None:
+        """
+        Return (artist MBID, name, release-group MBID) MusicBrainz credits first on a collab.
+
+        Lidarr lists a release group only under its first-credited artist, and providers
+        order a collaboration's artists their own way: Tidal lists Synestia first on an EP
+        MusicBrainz credits to "Disembodied Tyrant & Synestia" (HERMES-160). None for a
+        one-artist album, or when MusicBrainz is unavailable or doesn't settle on one artist;
+        the release-group MBID is None when several groups match.
+
+        :param album: The album to look up.
+        """
+        names = [a.name for a in album.artists if a.name]
+        if len(names) < 2 or not album.name:
+            return None
+        mb_provider: Any = self.mass.get_provider("musicbrainz")
+        if mb_provider is None:
+            return None
+        known_group = album.get_external_id(ExternalID.MB_RELEASEGROUP)
+        try:
+            if known_group:
+                data = await mb_provider._api_client.get_data(
+                    f"release-group/{known_group}", inc="artist-credits"
+                )
+                groups = [data] if data else []
+            else:
+                artists = " OR ".join(f'artist:"{_lucene_escape(n)}"' for n in names)
+                data = await mb_provider._api_client.get_data(
+                    "release-group",
+                    query=f'releasegroup:"{_lucene_escape(album.name)}" AND ({artists})',
+                )
+                groups = (data or {}).get("release-groups") or []
+        except Exception as err:  # noqa: BLE001 - best effort; the first listed artist is the fallback
+            self.logger.debug("MB credit lookup failed for %r: %s", album.name, err)
+            return None
+
+        def credited(group: dict[str, Any]) -> list[dict[str, Any]]:
+            return [c["artist"] for c in group.get("artist-credit") or [] if c.get("artist")]
+
+        matches = [
+            g
+            for g in groups
+            if (known_group or compare_strings(str(g.get("title", "")), album.name, strict=True))
+            and all(
+                any(compare_strings(str(a.get("name", "")), n, strict=True) for a in credited(g))
+                for n in names
+            )
+        ]
+        typed = [
+            g for g in matches if str(g.get("primary-type") or "").lower() == album.album_type.value
+        ]
+        pool = typed or matches
+        firsts = {(str(credited(g)[0]["id"]), str(credited(g)[0].get("name", ""))) for g in pool}
+        if len(firsts) != 1:
+            return None
+        (artist_mbid, artist_name) = firsts.pop()
+        return artist_mbid, artist_name, str(pool[0]["id"]) if len(pool) == 1 else None
 
     async def _resolve_mbids(self, album: Album) -> tuple[str | None, str | None]:
         """
@@ -514,9 +576,10 @@ class LidarrProvider(PluginProvider):
         mb_provider: Any = self.mass.get_provider("musicbrainz")
         if mb_provider is None:
             return None
-        escaped = re.sub(r'([+\-&|!(){}\[\]^"~*?:\\/])', r"\\\1", artist_name)
         try:
-            result = await mb_provider._api_client.get_data("artist", query=f'artist:"{escaped}"')
+            result = await mb_provider._api_client.get_data(
+                "artist", query=f'artist:"{_lucene_escape(artist_name)}"'
+            )
         except Exception as err:
             self.logger.debug("MusicBrainz artist search failed for %r: %s", artist_name, err)
             return None
@@ -588,3 +651,8 @@ def _is_various_artists(artist: Artist | ItemMapping | None) -> bool:
     if artist.get_external_id(ExternalID.MB_ARTIST) == VARIOUS_ARTISTS_MBID:
         return True
     return (artist.name or "").strip().casefold() == VARIOUS_ARTISTS_NAME.casefold()
+
+
+def _lucene_escape(value: str) -> str:
+    """Escape ``value`` for a quoted term in a MusicBrainz (Lucene) search query."""
+    return re.sub(r'([+\-&|!(){}\[\]^"~*?:\\/])', r"\\\1", value)

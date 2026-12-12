@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from music_assistant_models.config_entries import ProviderConfig
 from music_assistant_models.constants import SECURE_STRING_SUBSTITUTE
-from music_assistant_models.enums import ExternalID, MediaType, ProviderType
+from music_assistant_models.enums import AlbumType, ExternalID, MediaType, ProviderType
 from music_assistant_models.errors import InvalidDataError
 from music_assistant_models.media_items import Album, ItemMapping, Track
 from music_assistant_models.provider import ProviderManifest
@@ -458,6 +458,152 @@ async def test_artist_mbid_by_name_survives_a_broken_lidarr_lookup(
     provider._client.lookup_artist = AsyncMock(side_effect=LidarrError("500"))  # type: ignore[method-assign]
     with patch.object(mass_minimal, "get_provider", return_value=None):
         assert await provider._artist_mbid_by_name("Steven Wilson") is None
+
+
+DT_MBID = "5dc7897b-c10c-4009-ab93-e7f2c8a76c21"
+SYN_MBID = "485cf099-aa5b-434f-91f3-699f85348c83"
+
+
+def _credit(*artists: tuple[str, str]) -> list[dict[str, object]]:
+    return [{"name": name, "artist": {"id": mbid, "name": name}} for mbid, name in artists]
+
+
+# MusicBrainz's three "The Poetic Edda" release groups (HERMES-160, 2026-12-12): the EP and
+# the album credit Disembodied Tyrant first, the single Synestia.
+POETIC_EDDA_GROUPS = [
+    {
+        "id": "rg-album",
+        "title": "The Poetic Edda",
+        "primary-type": "Album",
+        "artist-credit": _credit((DT_MBID, "Disembodied Tyrant"), (SYN_MBID, "Synestia")),
+    },
+    {
+        "id": "rg-single",
+        "title": "The Poetic Edda",
+        "primary-type": "Single",
+        "artist-credit": _credit((SYN_MBID, "Synestia"), (DT_MBID, "Disembodied Tyrant")),
+    },
+    {
+        "id": "rg-ep",
+        "title": "The Poetic Edda",
+        "primary-type": "EP",
+        "artist-credit": _credit((DT_MBID, "Disembodied Tyrant"), (SYN_MBID, "Synestia")),
+    },
+    {
+        "id": "rg-other",
+        "title": "The Prose Edda",
+        "primary-type": "EP",
+        "artist-credit": _credit((SYN_MBID, "Synestia")),
+    },
+]
+
+
+def _collab_album(
+    album_type: AlbumType = AlbumType.EP, external_ids: set[tuple[ExternalID, str]] | None = None
+) -> Album:
+    """Tidal's view of the EP: Synestia listed first, no MBIDs."""
+    return Album(
+        item_id="360034668",
+        provider="tidal--x",
+        name="The Poetic Edda",
+        provider_mappings=set(),
+        album_type=album_type,
+        artists=UniqueList(
+            [
+                ItemMapping(
+                    item_id="39408619",
+                    provider="tidal--x",
+                    name="Synestia",
+                    media_type=MediaType.ARTIST,
+                ),
+                ItemMapping(
+                    item_id="23131544",
+                    provider="tidal--x",
+                    name="Disembodied Tyrant",
+                    media_type=MediaType.ARTIST,
+                ),
+            ]
+        ),
+        external_ids=external_ids or set(),
+    )
+
+
+def _mb(response: object) -> MagicMock:
+    mb = MagicMock()
+    mb._api_client.get_data = AsyncMock(return_value=response)
+    return mb
+
+
+async def test_collab_album_goes_to_the_artist_musicbrainz_credits_first(
+    mass_minimal: MusicAssistant,
+) -> None:
+    """HERMES-160: Lidarr files a release under its first-credited artist, not Tidal's first."""
+    provider = await _load_provider(mass_minimal, values={CONF_URL: "http://lidarr"})
+    mb = _mb({"release-groups": POETIC_EDDA_GROUPS})
+    with patch.object(mass_minimal, "get_provider", return_value=mb):
+        request = await provider._album_request(_collab_album(), "tidal--x://album/360034668")
+    assert (request.artist_mbid, request.artist_name) == (DT_MBID, "Disembodied Tyrant")
+    assert request.release_group_mbid == "rg-ep"
+    query = mb._api_client.get_data.await_args.kwargs["query"]
+    assert 'releasegroup:"The Poetic Edda"' in query
+    assert 'artist:"Disembodied Tyrant"' in query
+
+
+async def test_collab_single_keeps_its_own_first_credited_artist(
+    mass_minimal: MusicAssistant,
+) -> None:
+    """The type picks the release group: the single is credited to Synestia first."""
+    provider = await _load_provider(mass_minimal, values={CONF_URL: "http://lidarr"})
+    with patch.object(
+        mass_minimal, "get_provider", return_value=_mb({"release-groups": POETIC_EDDA_GROUPS})
+    ):
+        hit = await provider._mb_credited_artist(_collab_album(AlbumType.SINGLE))
+    assert hit == (SYN_MBID, "Synestia", "rg-single")
+
+
+async def test_collab_of_unknown_type_with_disagreeing_credits_is_not_guessed(
+    mass_minimal: MusicAssistant,
+) -> None:
+    """No type and release groups crediting different artists first: no answer."""
+    provider = await _load_provider(mass_minimal, values={CONF_URL: "http://lidarr"})
+    with patch.object(
+        mass_minimal, "get_provider", return_value=_mb({"release-groups": POETIC_EDDA_GROUPS})
+    ):
+        assert await provider._mb_credited_artist(_collab_album(AlbumType.UNKNOWN)) is None
+
+
+async def test_collab_with_a_known_release_group_reads_that_group(
+    mass_minimal: MusicAssistant,
+) -> None:
+    """A release-group MBID on the album is looked up directly, not searched."""
+    provider = await _load_provider(mass_minimal, values={CONF_URL: "http://lidarr"})
+    mb = _mb(POETIC_EDDA_GROUPS[2])
+    album = _collab_album(external_ids={(ExternalID.MB_RELEASEGROUP, "rg-ep")})
+    with patch.object(mass_minimal, "get_provider", return_value=mb):
+        assert await provider._mb_credited_artist(album) == (DT_MBID, "Disembodied Tyrant", "rg-ep")
+    assert mb._api_client.get_data.await_args.args == ("release-group/rg-ep",)
+    assert mb._api_client.get_data.await_args.kwargs == {"inc": "artist-credits"}
+
+
+async def test_single_artist_album_never_asks_musicbrainz_for_credits(
+    mass_minimal: MusicAssistant,
+) -> None:
+    """One listed artist is the credited artist: no lookup."""
+    provider = await _load_provider(mass_minimal, values={CONF_URL: "http://lidarr"})
+    _, album = _track_and_album()
+    with patch.object(mass_minimal, "get_provider", side_effect=AssertionError):
+        assert await provider._mb_credited_artist(album) is None
+
+
+async def test_collab_credit_lookup_failure_falls_back_to_the_first_listed_artist(
+    mass_minimal: MusicAssistant,
+) -> None:
+    """MusicBrainz down (503): the old first-listed-artist path still runs."""
+    provider = await _load_provider(mass_minimal, values={CONF_URL: "http://lidarr"})
+    mb = MagicMock()
+    mb._api_client.get_data = AsyncMock(side_effect=RuntimeError("503"))
+    with patch.object(mass_minimal, "get_provider", return_value=mb):
+        assert await provider._mb_credited_artist(_collab_album()) is None
 
 
 def _track_and_album() -> tuple[Track, Album]:
