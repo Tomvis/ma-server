@@ -387,6 +387,7 @@ class OpenSonicProvider(MusicProvider):
                     provider=self.instance_id,
                     name="Newest Podcast Episodes",
                     translation_key="episodes_recently_added",
+                    enabled_by_default=False,
                 )
             )
         if self._show_faves:
@@ -396,6 +397,7 @@ class OpenSonicProvider(MusicProvider):
                     provider=self.instance_id,
                     name="Starred Items",
                     translation_key="starred_items",
+                    enabled_by_default=False,
                 )
             )
         if self._show_new:
@@ -405,6 +407,7 @@ class OpenSonicProvider(MusicProvider):
                     provider=self.instance_id,
                     name="New Albums",
                     translation_key="recently_added_albums",
+                    enabled_by_default=False,
                 )
             )
         if self._show_played:
@@ -414,6 +417,7 @@ class OpenSonicProvider(MusicProvider):
                     provider=self.instance_id,
                     name="Most Played Albums",
                     translation_key="most_played_albums",
+                    enabled_by_default=False,
                 )
             )
         return recos
