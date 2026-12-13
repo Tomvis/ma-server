@@ -120,7 +120,8 @@ async def test_versions_survives_a_provider_that_raises() -> None:
     result = await controller._assemble_versions("lib1", "library")
 
     # the healthy provider's version is still returned; only bandcamp drops out
-    assert [a.item_id for a in result] == ["t1"]
+    assert [a.item_id for a in result.items] == ["t1"]
+    assert not result.complete
 
 
 @pytest.mark.asyncio
@@ -147,4 +148,5 @@ async def test_versions_survives_a_failing_get_album_versions() -> None:
     # the isolation lives in the assembly step that versions() caches and pages
     result = await controller._assemble_versions("lib1", "library")
 
-    assert [a.item_id for a in result] == ["t1"]
+    assert [a.item_id for a in result.items] == ["t1"]
+    assert not result.complete
