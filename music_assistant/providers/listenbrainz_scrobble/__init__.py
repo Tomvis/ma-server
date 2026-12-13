@@ -169,6 +169,9 @@ class ListenBrainzScrobbleProvider(PluginProvider):
 class ListenBrainzEventHandler(ScrobblerHelper):
     """Submit now-playing updates and listens to ListenBrainz."""
 
+    # fork: ScrobblerHelper.mass is optional; this handler always has one
+    mass: MusicAssistant
+
     # A non-2xx reply becomes aiohttp.ClientResponseError via raise_for_status, a request that
     # outlives its timeout raises TimeoutError, a now-playing update dropped on a rate-limit or
     # 5xx reply raises ResourceTemporarilyUnavailable, and a scrobble whose retries are spent
