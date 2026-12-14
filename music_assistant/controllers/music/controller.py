@@ -208,6 +208,7 @@ from music_assistant.models.music_provider import (
     LibraryChanges,
     MusicProvider,
     NothingToSync,
+    provider_fetch_log_level,
 )
 
 if TYPE_CHECKING:
@@ -2345,8 +2346,6 @@ class MusicController(MusicDatabaseSetupMixin, CoreController):
                     source.instance_id,
                     force_refresh=True,
                 )
-                provider = media_item.provider
-                item_id = media_item.item_id
                 authoritative = (
                     isinstance(source, MusicProvider) and not source.is_streaming_provider
                 )
@@ -2379,12 +2378,14 @@ class MusicController(MusicDatabaseSetupMixin, CoreController):
             else:
                 # raise if we didn't find a substitute
                 raise MediaNotFoundError(f"Could not find a substitute for {media_item.name}")
-        # fetch full (provider) item
-        media_item = await ctrl.get_provider_item(item_id, provider, force_refresh=True)
+            # fetch full (provider) item
+            media_item = await ctrl.get_provider_item(item_id, provider, force_refresh=True)
         # update library item if needed (including refresh of the metadata etc.)
         if library_id is None:
             # the item's listings (album tracks, ...) are assembled anew from here on
             await invalidate_listings(self.mass, media_item)
+            if isinstance(media_item, Podcast):
+                await self._refresh_podcast_episodes(media_item)
             return media_item
         # restore in_library state from before the refresh
         for prov_mapping in media_item.provider_mappings:
@@ -2423,6 +2424,8 @@ class MusicController(MusicDatabaseSetupMixin, CoreController):
         # the item's listings (album tracks, ...) are assembled anew from here on, after
         # every change the refresh made
         await invalidate_listings(self.mass, library_item)
+        if isinstance(library_item, Podcast):
+            await self._refresh_podcast_episodes(library_item)
         return library_item
 
     @api_command("music/mark_played", required_scope=Scope.LIBRARY_WRITE)
@@ -4079,6 +4082,20 @@ class MusicController(MusicDatabaseSetupMixin, CoreController):
             )
         if tasks:
             await asyncio.wait(tasks)
+
+    async def _refresh_podcast_episodes(self, podcast: Podcast) -> None:
+        """Fetch the episodes of a podcast anew from its provider, past every cache."""
+        try:
+            await self.podcasts.episodes(
+                podcast.item_id, podcast.provider, limit=0, force_refresh=True
+            )
+        except REFRESH_FETCH_ERRORS as err:
+            self.logger.log(
+                provider_fetch_log_level(err),
+                "Unable to refresh the episodes of podcast %s: %s",
+                podcast.name,
+                err,
+            )
 
     async def _shortcut_library_uri(
         self, media_type: MediaType, item_id: str, provider_instance: str
