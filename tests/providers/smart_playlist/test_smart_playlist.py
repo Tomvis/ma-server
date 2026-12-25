@@ -3716,3 +3716,21 @@ async def test_plugin_does_not_serve_a_smart_playlist_the_caller_may_not_see(
     for playlist_id in ("abc", "7"):
         with pytest.raises(MediaNotFoundError):
             await plugin.get_playlist(playlist_id)
+
+
+@pytest.mark.asyncio
+async def test_evaluate_rules_leaves_out_passages() -> None:
+    """A smart playlist holds no intros or interludes."""
+    mass = MagicMock()
+    manifest = MagicMock()
+    manifest.domain = "smart_playlist"
+    config = MagicMock()
+    config.get_value.return_value = "GLOBAL"
+    plugin = SmartPlaylistProvider(mass, manifest, config, set())
+    tracks = [_make_mock_track(str(i), f"library://track/{i}") for i in range(3)]
+    mass.music.tracks.passages.roles = {("library", "1"): "interlude"}
+    cast("Any", plugin)._get_library_tracks = AsyncMock(return_value=tracks)
+
+    result = await plugin._evaluate_rules(SmartPlaylistRules(logic=LOGIC_AND, limit=10))
+
+    assert {track.item_id for track in result} == {"0", "2"}

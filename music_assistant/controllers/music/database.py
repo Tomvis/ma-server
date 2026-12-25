@@ -44,6 +44,7 @@ from music_assistant.constants import (
     DB_TABLE_RADIOS,
     DB_TABLE_SETTINGS,
     DB_TABLE_TRACK_ARTISTS,
+    DB_TABLE_TRACK_PASSAGES,
     DB_TABLE_TRACKS,
     MEDIA_ITEM_DB_TABLES,
     VACUUM_MIN_RECLAIM_RATIO,
@@ -284,6 +285,7 @@ class MusicDatabaseSetupMixin:
         # create indexes and triggers if needed
         await self.__create_database_indexes()
         await self.__create_database_triggers()
+        await self.tracks.passages.load()
         if prev_version == 0 and not self.mass.music.use_genre_tags_as_is:
             # fresh install - populate default genres
             await self.genres.restore_default_genres()
@@ -668,6 +670,16 @@ class MusicDatabaseSetupMixin:
             FOREIGN KEY([audiobook_id]) REFERENCES [audiobooks]([item_id]),
             FOREIGN KEY([artist_id]) REFERENCES [artists]([item_id]),
             UNIQUE(audiobook_id, artist_id)
+            );"""
+        )
+        # Keyed on the provider's own item id, as the role is known before the track is
+        # in the library. Created here at every start, so it needs no schema version.
+        await self.database.execute(
+            f"""CREATE TABLE IF NOT EXISTS {DB_TABLE_TRACK_PASSAGES}(
+            [provider] TEXT NOT NULL,
+            [item_id] TEXT NOT NULL,
+            [role] TEXT NOT NULL,
+            UNIQUE(provider, item_id)
             );"""
         )
 

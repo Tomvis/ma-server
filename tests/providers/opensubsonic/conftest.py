@@ -27,4 +27,5 @@ def provider() -> OpenSonicProvider:
     mass.cache.set = AsyncMock()
     mass.cache.delete = AsyncMock()
     mass.streams.audio_analysis.set_track_tags = AsyncMock()
+    mass.music.tracks.passages.set_role = AsyncMock()
     return OpenSonicProvider(mass, manifest, config, SUPPORTED_FEATURES)

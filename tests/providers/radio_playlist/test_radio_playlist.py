@@ -437,3 +437,41 @@ async def test_single_track_walk_drops_least_popular_quarter() -> None:
         *(f"rated{popularity}" for popularity in range(6, 21)),
         "unrated",
     }
+
+
+def _tag_passages(prov: RadioPlaylistProvider, *tracks: MagicMock) -> None:
+    """Make the given tracks known as passages of their album."""
+    for track in tracks:
+        track.provider_mappings = [MagicMock(provider_instance="test", item_id=track.item_id)]
+    prov.mass.music.tracks.passages.roles = {("test", track.item_id): "intro" for track in tracks}
+
+
+@pytest.mark.asyncio
+async def test_passages_are_neither_mixed_in_nor_used_as_seeds() -> None:
+    """The intro of a seed album and a similar interlude stay out of its radio."""
+    songs = [_track(f"song{i}") for i in range(3)]
+    intro, interlude = _track("intro"), _track("interlude")
+    prov = _make_provider({"1": [intro, *songs]}, [_track("similar"), interlude])
+    _tag_passages(prov, intro, interlude)
+
+    result = await prov.get_dynamic_tracks(
+        [_seed(MediaType.ALBUM, "1")], include_base_tracks=True, target_size=10
+    )
+
+    assert {track.item_id for track in result} == {"song0", "song1", "song2", "similar"}
+    looked_up = cast("AsyncMock", prov.mass.music.tracks.similar_tracks).await_args_list
+    assert "intro" not in {call.args[0] for call in looked_up}
+
+
+@pytest.mark.asyncio
+async def test_radio_of_a_passage_still_starts_from_it() -> None:
+    """A radio asked for on an intro itself keeps it as its seed."""
+    intro = _track("intro")
+    prov = _make_provider({"intro": [intro]}, [_track("similar")])
+    _tag_passages(prov, intro)
+
+    result = await prov.get_dynamic_tracks(
+        [_seed(MediaType.TRACK, "intro")], include_base_tracks=True, target_size=10
+    )
+
+    assert {track.item_id for track in result} == {"intro", "similar"}

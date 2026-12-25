@@ -118,9 +118,9 @@ _ND_ALBUM_PAGE_SIZE = 500
 _ND_CHANGES_PAGE_SIZE = 500
 # More changed items than this since the last sync are taken in by a full sync instead.
 _ND_MAX_CHANGES = 2000
-# Song bpm/key tags follow the change feed; a full pass over all songs (~7 KB each) only
+# Song bpm/key/role tags follow the change feed; a full pass over all songs (~7 KB each) only
 # runs this often, or after the feed missed changes.
-_ND_SONG_TAGS_CACHE_KEY = "song_tags"
+_ND_SONG_TAGS_CACHE_KEY = "song_tags_v2"
 _ND_SONG_TAGS_BACKFILL_INTERVAL = 30 * 24 * 3600
 # Changes this close before the cursor are read again: a song is dated by its file mtime, which
 # can be older than a change Navidrome scanned before it (and stored under a newer time).
@@ -168,6 +168,16 @@ def _nd_song_tags(nd_song: dict[str, Any]) -> tuple[float | None, str | None]:
     bpm = float(nd_song.get("bpm") or 0) or None
     key = next((v for v in (nd_song.get("tags") or {}).get("key") or [] if v), None)
     return bpm, key
+
+
+def _nd_song_role(nd_song: dict[str, Any]) -> str | None:
+    """
+    Return what kind of passage (intro, interlude, ...) a Navidrome song is, None for a song.
+
+    :param nd_song: A song object of Navidrome's native API.
+    """
+    role = next((v for v in (nd_song.get("tags") or {}).get("trackrole") or [] if v), "").lower()
+    return role if role not in ("", "song") else None
 
 
 def _nd_time(value: str) -> tuple[datetime, int]:
@@ -594,7 +604,7 @@ class OpenSonicProvider(MusicProvider):
         try:
             await self._nd_backfill_song_tags()
         except Exception as err:
-            self.logger.debug("Reading song bpm/key from the server failed: %s", err)
+            self.logger.debug("Reading song tags from the server failed: %s", err)
         query = ""
         offset = 0
         count = self._pagination_size
@@ -1348,7 +1358,7 @@ class OpenSonicProvider(MusicProvider):
             start += _ND_ALBUM_PAGE_SIZE
 
     async def _nd_backfill_song_tags(self) -> None:
-        """Store the bpm/key tags of every song, unless that was done within the last month."""
+        """Store the bpm/key/role tags of every song, unless that was done within the last month."""
         if await self.mass.cache.get(
             _ND_SONG_TAGS_CACHE_KEY,
             provider=self.instance_id,
@@ -1383,10 +1393,13 @@ class OpenSonicProvider(MusicProvider):
         )
 
     async def _store_song_tags(self, nd_song: dict[str, Any]) -> None:
-        """Hand a native API song's bpm/key tags to audio analysis."""
+        """Store a native API song's bpm/key tags and its passage role."""
         bpm, key = _nd_song_tags(nd_song)
         await self.mass.streams.audio_analysis.set_track_tags(
             str(nd_song["id"]), self.instance_id, bpm, key
+        )
+        await self.mass.music.tracks.passages.set_role(
+            self.instance_id, str(nd_song["id"]), _nd_song_role(nd_song)
         )
 
     async def _nd_album_songs(self, album_id: str) -> dict[str, int] | None:

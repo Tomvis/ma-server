@@ -62,6 +62,7 @@ from music_assistant.controllers.music.helpers import (
 )
 from music_assistant.controllers.music.listing import apply_listing, resolve_listing_sort
 from music_assistant.controllers.music.listing_cache import Listing, invalidate_listings
+from music_assistant.controllers.music.passages import NOT_A_PASSAGE_SQL, TrackPassages
 from music_assistant.controllers.provider_proxy.aggregate import AggregateEvidence
 from music_assistant.controllers.webserver.helpers.auth_middleware import get_current_user
 from music_assistant.helpers.compare import (
@@ -263,6 +264,7 @@ class TracksController(MediaControllerBase[Track]):
     def __init__(self, mass: MusicAssistant) -> None:
         """Initialize class."""
         super().__init__(mass)
+        self.passages = TrackPassages(mass)
         # register (extra) api handlers
         api_base = self.api_base
         self.mass.register_api_command(
@@ -455,6 +457,7 @@ class TracksController(MediaControllerBase[Track]):
         summary: bool = True,
         reachable_via: list[str] | None = None,
         random_seed: int | None = None,
+        exclude_passages: bool = False,
         **kwargs: Any,
     ) -> list[Track]:
         """
@@ -477,6 +480,7 @@ class TracksController(MediaControllerBase[Track]):
         :param reachable_via: Restrict results to items with a provider mapping reachable
             through one of these provider instance ids (OR semantics). See
             `MediaControllerBase.library_items` for the full semantics.
+        :param exclude_passages: Leave out intros, interludes, outros, skits and silence.
         """
         field, direction = self.resolve_sort(sort_field, sort_direction, order_by)
         reachable_via = self._resolve_reachable_via(reachable_via)
@@ -485,6 +489,8 @@ class TracksController(MediaControllerBase[Track]):
         extra_query_params: dict[str, Any] = {}
         # Apply explicit content filter
         extra_query_parts = self._library_filter_parts(explicit)
+        if exclude_passages:
+            extra_query_parts.append(NOT_A_PASSAGE_SQL)
         extra_join_parts: list[str] = []
 
         artist_join_added = False

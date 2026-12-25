@@ -1708,7 +1708,10 @@ class BuiltinProvider(MusicProvider):
     async def _get_builtin_playlist_random_tracks(self) -> list[Track]:
         result: list[Track] = []
         res = await self.mass.music.tracks.library_items(
-            limit=500, sort_field=SortField.RANDOM_PLAY_COUNT, summary=False
+            limit=500,
+            sort_field=SortField.RANDOM_PLAY_COUNT,
+            summary=False,
+            exclude_passages=True,
         )
         for idx, item in enumerate(res, 1):
             item.position = idx
@@ -1823,7 +1826,11 @@ class BuiltinProvider(MusicProvider):
         limit = 25 * 3 if get_track_filter() is not None else 25
         candidates = list(
             await self.mass.music.tracks.library_items(
-                favorite=favorite, limit=limit, sort_field=SortField.RANDOM, summary=False
+                favorite=favorite,
+                limit=limit,
+                sort_field=SortField.RANDOM,
+                summary=False,
+                exclude_passages=True,
             )
         )
         tracks = filter_tracks(candidates)[:25]

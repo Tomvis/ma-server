@@ -61,6 +61,7 @@ from music_assistant.constants import DYNAMIC_PLAYLIST_SAMPLE_SIZE
 from music_assistant.controllers.cache import use_cache
 from music_assistant.controllers.music.constants import DYNAMIC_RADIO_BASE_SAMPLE_SIZE
 from music_assistant.controllers.music.favorites import with_user_favorites
+from music_assistant.controllers.music.passages import without_passages
 from music_assistant.controllers.webserver.helpers.auth_middleware import (
     get_current_user,
     set_current_user,
@@ -871,7 +872,7 @@ class SmartPlaylistProvider(PluginProvider):
         if rules.exclude_favorites:
             tracks = await with_user_favorites(self.mass, get_current_user(), tracks)
             tracks = [track for track in tracks if track.favorite is not True]
-        tracks = self._deduplicate_tracks(tracks)
+        tracks = without_passages(self.mass, self._deduplicate_tracks(tracks))
         random.shuffle(tracks)
         return tracks[: rules.limit]
 

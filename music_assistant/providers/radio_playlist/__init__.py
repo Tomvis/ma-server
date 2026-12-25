@@ -39,6 +39,7 @@ from music_assistant.controllers.music.constants import (
     DYNAMIC_RADIO_WALK_TARGET,
     RADIO_TRACK_MAX_DURATION_SECS,
 )
+from music_assistant.controllers.music.passages import without_passages
 from music_assistant.helpers.track_filter import get_track_filter
 from music_assistant.models.plugin import PluginProvider
 
@@ -175,6 +176,10 @@ class RadioPlaylistProvider(PluginProvider):
                     available_base_tracks.append(track)
         if not available_base_tracks:
             raise UnsupportedFeaturedException("No base tracks available for the given seeds")
+        # an intro is no song to mix in or to find similar tracks for, unless there is nothing else
+        available_base_tracks = (
+            without_passages(self.mass, available_base_tracks) or available_base_tracks
+        )
 
         base_tracks = random.sample(
             available_base_tracks,
@@ -196,7 +201,8 @@ class RadioPlaylistProvider(PluginProvider):
 
         result: list[Track] = []
         # shuffled once, so a similar track lands in the result at most once
-        similar_tracks = random.sample(list(dynamic_tracks), len(dynamic_tracks))
+        similar_tracks = without_passages(self.mass, dynamic_tracks)
+        random.shuffle(similar_tracks)
         if include_base_tracks:
             # a consumer (e.g. the player queue) may publish a best-effort filter to pre-skip tracks
             # it would discard anyway; a base track it rejects still served as a seed, and the base

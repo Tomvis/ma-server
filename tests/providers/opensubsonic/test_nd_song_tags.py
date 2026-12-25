@@ -12,6 +12,7 @@ from music_assistant.providers.opensubsonic import sonic_provider
 from music_assistant.providers.opensubsonic.sonic_provider import (
     CACHE_CATEGORY_ND_SONG_TAGS,
     OpenSonicProvider,
+    _nd_song_role,
     _nd_song_tags,
 )
 
@@ -30,8 +31,11 @@ def _song(
     bpm: int = 0,
     key: list[str] | None = None,
     missing: bool = False,
+    role: str | None = None,
 ) -> dict[str, Any]:
     tags = {"key": key} if key is not None else {}
+    if role is not None:
+        tags["trackrole"] = [role]
     return {
         "id": song_id,
         "updatedAt": updated,
@@ -107,7 +111,7 @@ async def test_incomplete_change_feed_queues_a_backfill(
     assert not changes.complete
     assert stored == []
     cache.delete.assert_awaited_once_with(
-        "song_tags", category=CACHE_CATEGORY_ND_SONG_TAGS, provider=provider.instance_id
+        "song_tags_v2", category=CACHE_CATEGORY_ND_SONG_TAGS, provider=provider.instance_id
     )
 
 
@@ -179,3 +183,26 @@ async def test_library_sync_survives_backfill_failure(
 
     assert [t async for t in provider.get_library_tracks()] == []
     cache.set.assert_not_awaited()
+
+
+def test_song_role_names_passages_only() -> None:
+    """An untagged song and one tagged as a song have no role."""
+    assert _nd_song_role(_song("s", role="intro")) == "intro"
+    assert _nd_song_role(_song("s", role="Interlude")) == "interlude"
+    assert _nd_song_role(_song("s", role="song")) is None
+    assert _nd_song_role(_song("s")) is None
+    assert _nd_song_role({"id": "s"}) is None
+
+
+@pytest.mark.asyncio
+async def test_changed_songs_store_their_role(provider: OpenSonicProvider) -> None:
+    """A retagged song passes on its role, and that it has none any more."""
+    _serve(provider, _Library(song=[_song("s1", T2, role="intro"), _song("s2", T1)]))
+
+    await provider.get_library_changes(_cursor(artist=T0, album_imported=T0, song=T0))
+
+    set_role = cast("AsyncMock", provider.mass.music.tracks.passages.set_role)
+    assert sorted(call.args for call in set_role.await_args_list) == [
+        (provider.instance_id, "s1", "intro"),
+        (provider.instance_id, "s2", None),
+    ]

@@ -3144,6 +3144,7 @@ class MusicController(MusicDatabaseSetupMixin, CoreController):
                 "provider": provider_instance,
             },
         )
+        await self.tracks.passages.remove_provider(provider_instance)
 
         if errors == 0:
             # cleanup successful, remove from the deleted_providers setting
