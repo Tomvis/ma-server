@@ -49,7 +49,7 @@ def _controller(tmp_path: pathlib.Path) -> AudioAnalysisController:
         QOBUZ: _music_provider(QOBUZ, "qobuz", streaming=True),
         QOBUZ_OTHER: _music_provider(QOBUZ_OTHER, "qobuz", streaming=True),
     }
-    mass.get_provider = MagicMock(side_effect=providers.get)
+    mass.get_provider = MagicMock(side_effect=lambda pid, **_kw: providers.get(pid))
     loudness_provider = MagicMock(spec=AudioAnalysisProvider)
     loudness_provider.domain = LOUDNESS_ANALYSIS_DOMAIN
     loudness_provider.available = True
