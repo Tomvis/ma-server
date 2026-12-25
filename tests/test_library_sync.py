@@ -547,6 +547,7 @@ async def test_refresh_item_marks_only_a_file_backed_fetch_authoritative(streami
     mass = Mock()
     _answer_lookups_with(mass, provider_mock)
     mass.metadata = AsyncMock()
+    mass.metadata.unlink_clean_edition = AsyncMock(side_effect=lambda album: album)
     music_ctrl = MusicController.__new__(MusicController)
     music_ctrl.mass = mass
 
