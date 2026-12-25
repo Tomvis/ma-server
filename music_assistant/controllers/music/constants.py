@@ -22,6 +22,9 @@ NON_LIBRARY_MEDIA_TYPES: Final[tuple[MediaType, ...]] = (
 CONF_SYNC_INTERVAL = "sync_interval"
 CONF_DELETED_PROVIDERS = "deleted_providers"
 CONF_KEEP_REMASTERS_APART: Final[str] = "keep_remasters_apart"
+CONF_USE_GENRE_TAGS_AS_IS: Final[str] = "use_genre_tags_as_is"
+# whether the genre library is still due to be rebuilt
+CONF_GENRE_REBUILD_DUE: Final[str] = "genre_rebuild_due"
 # setup_data key: the account a provider instance is bound to
 CONF_BOUND_ACCOUNT_ID: Final[str] = "bound_account_id"
 
@@ -109,7 +112,10 @@ CONF_BOUND_ACCOUNT_ID: Final[str] = "bound_account_id"
 # 77: upstream took 76 (lossless audio format stored on Spotify mappings), gated at
 # "prev_version <= 75". This branch was already stamped 76, so it is widened to "<= 76"
 # and the version moved to 77.
-DB_SCHEMA_VERSION: Final[int] = 77
+#
+# 78: upstream took 77 (play_history.duration), gated at "prev_version <= 76". This branch
+# was already stamped 77, so it is widened to "<= 77" and the version moved to 78.
+DB_SCHEMA_VERSION: Final[int] = 78
 # headroom kept free on top of what moving the audio analysis out of library.db writes
 DB_FREE_SPACE_MARGIN: Final[int] = 100 * 1024 * 1024
 

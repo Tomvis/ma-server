@@ -10,7 +10,7 @@ The AirPlay provider enables Music Assistant to stream audio to AirPlay-enabled 
 - **Pairing**: Supports pairing with Apple devices (Apple TV, HomePod, Mac) using HAP/HomeKit pair-setup (via the cliairplay binary) or legacy RAOP pairing (native)
 - **Multi-Room Audio**: Synchronizes playback across multiple AirPlay devices from a single start instant, with a shared PTP clock daemon for native AirPlay 2 timing
 - **Now-Playing Metadata**: Sends title/artist/album/artwork/progress — as DMAP over the stream for speakers, and additionally as MediaRemote over the native AirPlay 2 flow so an Apple TV renders the now-playing screen
-- **Hi-Res Audio**: 24-bit playback (44.1/48 kHz) over the AirPlay 2 flow, enabled automatically for receivers that advertise 24-bit ALAC and switchable per player
+- **Hi-Res Audio**: 24-bit playback (44.1/48 kHz) over the AirPlay 2 flow, enabled automatically for receivers that advertise 24-bit ALAC (except HomePods and sets of them) and switchable per player
 - **DACP Remote Control**: Receives remote control commands (play/pause/volume/next/previous) from devices while streaming
 - **Late Join Support**: Allows adding players to an existing playback session without interrupting other players
 - **Flow Mode Streaming**: Provides gapless playback and crossfade support by streaming the queue as one continuous audio stream
@@ -100,7 +100,9 @@ airplay/
     stream only while rendering it fine on the realtime stream. Only the 24-bit
     sample rates the receiver lists are used (Shairport Sync lists, and decodes, 48 kHz
     only). The per-player 24-bit toggle switches it on by hand for a receiver that
-    lists no 24-bit format.
+    lists no 24-bit format. HomePods, and the sets of devices that play on them as one
+    player, default to 16-bit: their 24-bit packets exceed the network MTU and crackle on
+    a lossy WiFi link. The toggle of a set switches 24-bit for all of its HomePods.
 - **Binary**: `cliairplay --protocol airplay2` (native implementation, no OwnTone dependency)
 
 ### Automatic Selection
@@ -225,6 +227,9 @@ pair), and the HomePods are fed directly as its speakers.
   answers, whether or not the Apple TV itself is paired: each HomePod reports and sets the one
   volume of the whole set (measured). Over it the set follows changes made elsewhere, also while
   it plays, and while it is idle its volume and mute go to the HomePods.
+- The set has the 24-bit toggle, off by default as for a HomePod, and its HomePods follow it.
+  The Apple TV is fed 16-bit in a session of the set, and the format of the bridge in a
+  Sendspin group.
 - The player option "Play on HomePods only" leaves the Apple TV out: no session to it, no
   wake and no power control (the players controller powers a player on before it plays), and
   no pairing needed.
@@ -485,7 +490,9 @@ When the binary of a playing player exits unexpectedly, a group member leaves it
 gets a bounded re-join (`schedule_group_rejoin()`, on `AIRPLAY_REJOIN_ATTEMPT_DELAYS`). A
 stream that never connected leaves its group the same way but lines up no re-join of its own,
 so a re-join attempt whose stream fails counts as an attempt and the backoff moves on. A set
-is back only once all of its speakers play in the group's session. A solo player that played its
+is back only once all of its speakers play in the group's session. A leader hands its group over
+through `players.handle_session_leader_loss`, to another member where it can; a leader whose
+receiver another sender took leaves its group directly. A solo player that played its
 own queue asks the queue to restart where it played (`player_queues.restart_lost_flow_stream()`);
 the queue skips that once a command halted or moved it on, or when it restarted too often
 already, and a restart that fails leaves the player idle. Neither happens for a stream that ended
@@ -549,7 +556,7 @@ An AirPlay volume command sets the receiver's own volume, and that level stays b
 
 A volume is still sent when the AirPlay output itself is the resolved volume control, and when a mute has to travel with the stream.
 
-A WiiM or Bose SoundTouch can set a level of its own when a session starts without one. While its native protocol owns the volume, its session therefore starts with the native level it had before connecting, sent once more after 2 seconds. The level goes out as it sits on the device's AirPlay scale (`AIRPLAY_NATIVE_START_VOLUME_PROVIDERS`): on a WiiM a whole percent is the border between two of its levels, of which it mostly takes the higher one, so its level is sent just below that.
+A WiiM, a Bose SoundTouch or a generic LinkPlay speaker such as an Edifier MS50A can set a level of its own when a session starts without one: an Edifier returns to the level it had when it last left AirPlay, which is 100% after a power cut. While the protocol of its own provider owns the volume, its session therefore starts with the level that protocol had before connecting, sent once more after 2 seconds. That protocol reads the level of its device afresh first (waiting up to 1 second), as a generic LinkPlay speaker is only polled every 30 seconds and may have been turned down on the device itself since. The level goes out as it sits on the device's AirPlay scale (`AIRPLAY_NATIVE_START_VOLUME_PROVIDERS`): on a WiiM or an Edifier a whole percent is the border between two of its levels, of which it mostly takes the higher one, so its level is sent just below that.
 
 ### Volume Feedback
 
@@ -796,7 +803,7 @@ the device stable.
 - **`sync_adjust`**: Per-player audio synchronization delay correction in milliseconds (default: 0; positive = play earlier, e.g. to compensate for a TV/AV receiver that adds latency). The playback lead is handled automatically by the binary.
 - **`buffer_depth`**: Advanced per-player override of how much audio the receiver keeps queued ahead of playback, in milliseconds. Defaults to the depth the device's family needs, or Automatic when no family matches; Automatic resolves through that same table at stream time, so it never downgrades an affected device. Receivers whose internal pipeline starves at the shallow default render nothing behind an otherwise healthy session, and deepening their queue is what makes them play. Applies to the AirPlay 2 route only - a player forced to RAOP keeps the binary's own depth. The cost is the delay under Known Issues below
 
-The troubleshooter of a player that plays through AirPlay offers `sync_adjust` for a player that is out of sync, for the user to set, and on the AirPlay 2 route the next deeper `buffer_depth` (Automatic counts as the 600 ms the binary queues) for one that is silent or drops out while it shows playing.
+The troubleshooter of a player that plays through AirPlay offers `sync_adjust` for a player that is out of sync, for the user to set, and on the AirPlay 2 route the next deeper `buffer_depth` (Automatic counts as the 600 ms the binary queues) for one that is silent or drops out while it shows playing. After the device (or a speaker of its set) did not answer the PTP clock of a stream in the streaming mode it still has, until a later stream gets its clock, it offers the `streaming_mode` for the user to pick instead, as no buffer helps a device that does not follow the clock.
 
 ### Pairing
 - **`raop_credentials`**: Stored RAOP pairing credentials (hidden)
@@ -889,7 +896,7 @@ When the Sendspin provider is enabled, an AirPlay player is registered as an ext
           │ rides on the AirPlay protocol
           │                            │
 ┌─────────▼───────────┐     ┌──────────▼──────────┐
-│ Sendspin PushStream │────▶│ BridgePlayerRole    │
+│ Sendspin PushStream │────▶│ AirPlayBridgeRole   │
 │  (timing/sync)      │     │      │              │
 └─────────────────────┘     │      ▼              │
                             │ AirPlay CLI Process │
@@ -900,11 +907,15 @@ When the Sendspin provider is enabled, an AirPlay player is registered as an ext
 
 The bridge consists of:
 
-- **`BridgePlayerRole`**: A custom Sendspin role that receives audio chunks from PushStream
+- **`AirPlayBridgeRole`**: A custom Sendspin role that receives audio chunks from PushStream
 - **`SendspinAirPlayBridge`**: Manages the bridge for a single AirPlay player
 - **`_BridgeTransport`**: The stream the bridge feeds one AirPlay device: the player itself, or
   each speaker and the Apple TV of a home theater set, each with its own anchor and writer
 - **`SendspinBridgeManager`**: Manages bridges for all AirPlay players
+
+### Audio format
+
+The role lists the PCM formats the CLI takes for all devices the player is heard on (`AirPlayPlayer.stream_pcm_formats` of the player itself, or of the HomePods of its set; the Apple TV of a set is not heard): 24-bit at each sample rate they all list while 24-bit playback is on, else 44.1 kHz / 16-bit. The list is read again whenever Sendspin asks for it, so the formats of a receiver probed after the bridge registered and a changed 24-bit setting count from the next session on. Sendspin picks one of them for each session, as it does for a native player that follows the sample rate of what it plays, and hands the role a 24-bit sample in 32 bits, which is what the CLI takes at 24-bit. Every device of the bridge is fed that one format; a kept CLI only takes the next stream in the format it was started with, so a session in another format starts it over.
 
 ### Start leads
 
@@ -933,9 +944,9 @@ A bridged player that is addressed on its own keeps the announcement of its AirP
 
 The CLI accepts and discards audio once its process is gone, so a lost transport is only visible on the `AirPlayStream` itself. The bridge checks it on every chunk: the dead stream is released and a fresh one is cold-started and re-anchored on the group's live timeline, so the speaker rejoins where the rest of the group is playing. The fresh stream starts on the audio the bridge still holds, from where a late joiner starts: the chunks Sendspin delivers run up to its whole buffer ahead of what the group plays, so the chunk that exposed the loss would start it that far ahead. A speaker that comes back into a set that plays starts the same way.
 
-Giving up on a stream — a start that raised, a protocol that never became ready, or a transport that dropped again within `BRIDGE_TRANSPORT_RECOVERY_GUARD_SECONDS` of a recovery — takes the speaker out of the Sendspin session; for a set, any of its speakers giving up takes the whole set out, while its Apple TV, and a speaker that came back while the set played and never joined, only leave the stream. Sendspin reports playback from the group's own state, and the protocol gives a player no way to report that it went silent, so a bridge that merely stopped feeding its speaker would hold the visible player on PLAYING for the rest of the stream. Leaving is what surfaces that silence: a shared group plays on without this speaker, a solo one stops.
+Giving up on a stream — a start that raised, a protocol that never became ready, or a transport that dropped again within `BRIDGE_TRANSPORT_RECOVERY_GUARD_SECONDS` of a recovery — takes the speaker out of the Sendspin session; for a set, any of its speakers giving up takes the whole set out, while its Apple TV, and a speaker that came back while the set played and never joined, only leave the stream. Sendspin reports playback from the group's own state, and the protocol gives a player no way to report that it went silent, so a bridge that merely stopped feeding its speaker would hold the visible player on PLAYING for the rest of the stream. Leaving is what surfaces that silence: a shared group plays on without this speaker, a solo one stops. A speaker that leads a shared group does not leave it directly, as that would end the session for every member: it first hands playback over, through the group player (`on_session_leader_lost`, which passes the session to a member it still feeds) or, for an ad-hoc group, through the player controller, which removes the speaker and moves the queue to a remaining member. Both go through `players.handle_session_leader_loss`, the same method the native lost stream recovery uses. When the hand-over cannot run (the group lock stays held, it fails, or the group broke up meanwhile), the speaker leaves the session itself.
 
-Leaving a shared group schedules a bounded re-join through the ordinary `SendspinGroup.add_client`, on the delays in `BRIDGE_REJOIN_ATTEMPT_DELAYS`, so a speaker that was only briefly away comes back on its own. A bridge that gives up again within `BRIDGE_TRANSPORT_RECOVERY_GUARD_SECONDS` of being put back is left out for good — that is what keeps a device which cannot hold a connection from cycling in and out of the group, since re-joining re-runs the very start that just failed. The attempt is abandoned when the speaker has meanwhile been given a group or a stream of its own, is streaming outside the bridge, or the group it left no longer exists or no longer streams. A speaker missing from discovery is not re-joined but is looked for again on the next attempt, because a device that rebooted stays absent for a while after it starts answering. A solo bridge has nothing to re-join, since leaving is what stops it.
+Leaving a shared group, or handing it over, schedules a bounded re-join through the ordinary `SendspinGroup.add_client`, on the delays in `BRIDGE_REJOIN_ATTEMPT_DELAYS`, so a speaker that was only briefly away comes back on its own, as a member of the group that played on. A bridge that gives up again within `BRIDGE_TRANSPORT_RECOVERY_GUARD_SECONDS` of being put back is left out for good — that is what keeps a device which cannot hold a connection from cycling in and out of the group, since re-joining re-runs the very start that just failed. The attempt is abandoned when the speaker has meanwhile been given a group or a stream of its own, is streaming outside the bridge, or the group it left no longer exists or no longer streams. A speaker missing from discovery is not re-joined but is looked for again on the next attempt, because a device that rebooted stays absent for a while after it starts answering. A solo bridge has nothing to re-join, since leaving is what stops it.
 
 The lost stream recovery in `stream.py` only covers native AirPlay sessions — a bridged player's playback and group membership live on its Sendspin player, not on the AirPlay one.
 

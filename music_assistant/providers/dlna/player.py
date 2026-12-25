@@ -131,6 +131,18 @@ class DLNAPlayer(PlayerProtocol):
         return self.device is not None and self.device.can_seek_rel_time
 
     @property
+    def requires_complete_files(self) -> bool:
+        """Return whether the renderer needs every file to reach the length it declared."""
+        if self.device is None:
+            return False
+        # most renderers take a file that ends early as the end of the track and play on
+        # gapless, so silence to fill it up would be a gap. A Sonos S1 speaker beeps at such a
+        # file instead, and AirScreen (which ends the name of its renderer with [DMR]) plays
+        # the track again
+        manufacturer = (self.device.manufacturer or "").lower()
+        return "sonos" in manufacturer or (self.device.name or "").endswith("[DMR]")
+
+    @property
     def default_playback_quality(self) -> PlaybackQuality:
         """Return the playback quality level to use when the user picked none."""
         return PlaybackQuality.LOSSLESS_UNCOMPRESSED

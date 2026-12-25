@@ -24,6 +24,7 @@ from music_assistant_models.enums import (
 )
 from music_assistant_models.errors import PlayerCommandFailed
 from music_assistant_models.media_items import AudioFormat
+from music_assistant_models.player import PlayerMedia
 from zeroconf.asyncio import AsyncServiceInfo
 
 from music_assistant.constants import ATTR_VOLUME_TARGET, CONF_PASSWORD, CONF_SYNC_ADJUST
@@ -1140,6 +1141,7 @@ async def test_session_pcm_format_selects_processing_depth(
     cast("MagicMock", airplay_player.mass.config.get_player_dsp_config).return_value = MagicMock(
         enabled=False
     )
+    cast("MagicMock", airplay_player.mass.room_correction.playing_profile).return_value = None
     cast(
         "MagicMock", airplay_player.mass.streams.get_crossfade_mode
     ).return_value = CrossfadeMode.DISABLED
@@ -1369,22 +1371,33 @@ def test_owns_volume_is_what_its_player_says_of_this_output(
 
 
 @pytest.mark.parametrize(
-    ("domain", "level", "airplay_volume"),
+    ("domain", "role", "level", "airplay_volume"),
     [
         # a whole percent can land a WiiM on its next level up, so its level goes out below it
-        ("wiim", 7, -27.975),
-        ("wiim", 1, -29.775),
-        ("bose_soundtouch", 7, -27.9),
+        ("wiim", ProtocolRole.NATIVE, 7, -27.975),
+        ("wiim", ProtocolRole.NATIVE, 1, -29.775),
+        ("bose_soundtouch", ProtocolRole.NATIVE, 7, -27.9),
+        # a generic LinkPlay speaker (an Edifier) the wiim provider only controls returns to
+        # its last AirPlay level, 100 after a power cut, and has the steps of a WiiM
+        ("wiim", ProtocolRole.CONTROL, 7, -27.975),
+        ("wiim", ProtocolRole.CONTROL, 20, -24.075),
         # below the AirPlay scale there is only mute
-        ("wiim", 0, -144.0),
-        ("bose_soundtouch", 0, -144.0),
+        ("wiim", ProtocolRole.NATIVE, 0, -144.0),
+        ("wiim", ProtocolRole.CONTROL, 0, -144.0),
+        ("bose_soundtouch", ProtocolRole.NATIVE, 0, -144.0),
     ],
 )
 def test_native_start_volume_is_the_level_of_a_device_that_sets_its_own(
-    airplay_player: AirPlayPlayer, domain: str, level: int, airplay_volume: float
+    airplay_player: AirPlayPlayer,
+    domain: str,
+    role: ProtocolRole,
+    level: int,
+    airplay_volume: float,
 ) -> None:
-    """A WiiM or Bose SoundTouch whose native protocol owns the volume starts at that level."""
-    player = _attach_to_player(airplay_player, own=_native_protocol(domain, volume_level=level))
+    """A WiiM, Edifier or Bose SoundTouch whose own protocol owns the volume starts at its level."""
+    player = _attach_to_player(
+        airplay_player, own=_native_protocol(domain, volume_level=level, role=role)
+    )
     player.volume_control_for_output.return_value = PLAYER_CONTROL_NATIVE
     player.volume_muted = False
 
@@ -1403,12 +1416,12 @@ def test_native_start_volume_is_none_for_a_device_that_keeps_its_own_level(
     assert airplay_player.native_start_volume is None
 
 
-def test_native_start_volume_is_none_for_a_device_its_provider_only_controls(
+def test_native_start_volume_is_none_for_a_device_another_provider_only_controls(
     airplay_player: AirPlayPlayer,
 ) -> None:
-    """A device the wiim provider only controls (a generic LinkPlay device) gets none."""
+    """A device only controlled by a provider not known to set a level of its own gets none."""
     player = _attach_to_player(
-        airplay_player, own=_native_protocol("wiim", role=ProtocolRole.CONTROL)
+        airplay_player, own=_native_protocol("musiccast", role=ProtocolRole.CONTROL)
     )
     player.volume_control_for_output.return_value = PLAYER_CONTROL_NATIVE
     player.volume_muted = False
@@ -1446,6 +1459,130 @@ def test_native_start_volume_is_none_while_the_player_is_muted(
 def test_native_start_volume_is_none_while_not_attached(airplay_player: AirPlayPlayer) -> None:
     """A protocol without a player has no native protocol to take a level from."""
     assert airplay_player.native_start_volume is None
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        # a level commanded after the moment, on the native scale of the device
+        ((1, 101.0), (-29.775, 101.0)),
+        ((0, 101.0), (-144.0, 101.0)),
+        # a level commanded before the moment, or none at all
+        ((1, 99.0), None),
+        (None, None),
+    ],
+)
+def test_commanded_start_volume_is_the_level_of_a_volume_command_given_since(
+    airplay_player: AirPlayPlayer,
+    target: tuple[int, float] | None,
+    expected: tuple[float, float] | None,
+) -> None:
+    """A volume command given after the native level was read is the level to start at."""
+    player = _attach_to_player(
+        airplay_player, own=_native_protocol("wiim", volume_level=75, role=ProtocolRole.CONTROL)
+    )
+    player.volume_control_for_output.return_value = PLAYER_CONTROL_NATIVE
+    player.extra_data = {} if target is None else {ATTR_VOLUME_TARGET: target}
+
+    commanded = airplay_player.commanded_start_volume(100.0)
+
+    if expected is None:
+        assert commanded is None
+    else:
+        assert commanded is not None
+        assert commanded[0] == pytest.approx(expected[0])
+        assert commanded[1] == expected[1]
+
+
+def test_commanded_start_volume_keeps_to_the_volume_limits_of_the_player(
+    airplay_player: AirPlayPlayer,
+) -> None:
+    """
+    The commanded level is logical, so it goes out within the limits of the player.
+
+    With a maximum of 40, a command of 50 sets the device to 20, as the command itself does.
+    """
+    _stub_volume_scaling(cast("MagicMock", airplay_player.provider), max_volume=40)
+    player = _attach_to_player(
+        airplay_player, own=_native_protocol("wiim", volume_level=75, role=ProtocolRole.CONTROL)
+    )
+    player.volume_control_for_output.return_value = PLAYER_CONTROL_NATIVE
+    player.extra_data = {ATTR_VOLUME_TARGET: (50, 101.0)}
+
+    commanded = airplay_player.commanded_start_volume(100.0)
+
+    assert commanded is not None
+    assert commanded[0] == pytest.approx(-24.075)
+
+
+def test_commanded_start_volume_is_none_without_a_native_start_level(
+    airplay_player: AirPlayPlayer,
+) -> None:
+    """A device not known to set a level of its own gets no commanded start level either."""
+    player = _attach_to_player(airplay_player, own=_native_protocol("musiccast"))
+    player.volume_control_for_output.return_value = PLAYER_CONTROL_NATIVE
+    player.extra_data = {ATTR_VOLUME_TARGET: (1, 101.0)}
+
+    assert airplay_player.commanded_start_volume(100.0) is None
+
+
+async def test_refresh_native_start_volume_reads_the_level_of_the_device_afresh(
+    airplay_player: AirPlayPlayer,
+) -> None:
+    """The protocol a session starts at the level of reads it from the device first."""
+    native = _native_protocol("wiim", role=ProtocolRole.CONTROL)
+    native.refresh_volume = AsyncMock()
+    player = _attach_to_player(airplay_player, own=native)
+    player.volume_control_for_output.return_value = PLAYER_CONTROL_NATIVE
+
+    await airplay_player.refresh_native_start_volume()
+
+    native.refresh_volume.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize(
+    ("domain", "control"),
+    [
+        # a device not known to set a level of its own does not start at the native level
+        ("musiccast", PLAYER_CONTROL_NATIVE),
+        # nor does one whose native protocol does not own the volume of this output
+        ("wiim", "dlna_player"),
+    ],
+)
+async def test_refresh_native_start_volume_reads_nothing_without_a_native_start_level(
+    airplay_player: AirPlayPlayer, domain: str, control: str
+) -> None:
+    """Without a native level to start at, no protocol is asked for its level."""
+    native = _native_protocol(domain)
+    native.refresh_volume = AsyncMock()
+    player = _attach_to_player(airplay_player, own=native)
+    player.volume_control_for_output.return_value = control
+
+    await airplay_player.refresh_native_start_volume()
+
+    native.refresh_volume.assert_not_awaited()
+
+
+async def test_refresh_native_start_volume_keeps_the_known_level_of_a_slow_device(
+    airplay_player: AirPlayPlayer,
+) -> None:
+    """A device that does not answer in time holds up its session start no longer."""
+    native = _native_protocol("wiim", volume_level=7, role=ProtocolRole.CONTROL)
+
+    async def no_answer() -> None:
+        await asyncio.sleep(10)
+
+    native.refresh_volume = AsyncMock(side_effect=no_answer)
+    player = _attach_to_player(airplay_player, own=native)
+    player.volume_control_for_output.return_value = PLAYER_CONTROL_NATIVE
+    player.volume_muted = False
+
+    with patch(
+        "music_assistant.providers.airplay.player.AIRPLAY_NATIVE_VOLUME_REFRESH_TIMEOUT_S", 0.01
+    ):
+        await airplay_player.refresh_native_start_volume()
+
+    assert airplay_player.native_start_volume == pytest.approx(-27.975)
 
 
 @pytest.mark.parametrize(
@@ -2702,6 +2839,63 @@ async def test_a_leader_that_lost_its_own_stream_leaves_the_session_to_its_membe
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("leader_stream_running", [True, False], ids=["playing", "lost_stream"])
+async def test_the_members_that_play_on_report_the_media_of_the_session_their_leader_left(
+    leader_stream_running: bool,
+) -> None:
+    """Members without media, or with old media of their own, report what the session plays."""
+    leader = _make_playing_leader()
+    member_b, member_c = _make_idle_player("b"), _make_idle_player("c")
+    member_c._attr_current_media = PlayerMedia(uri="library://track/1", media_type=MediaType.TRACK)
+    _players_mock(leader).get_protocol.side_effect = {"b": member_b, "c": member_c}.get
+    leader._attr_group_members = ["leader", "b", "c"]
+    _attach_running_session(leader, [leader, member_b, member_c])
+    stream = cast("MagicMock", leader.stream)
+    stream.running = leader_stream_running
+    stream.session.remove_client = AsyncMock()
+    radio = PlayerMedia(uri="library://radio/1", media_type=MediaType.RADIO)
+    stream.session.media = radio
+    # a leader without a stream can have dropped its own media (a power off report)
+    leader._attr_current_media = radio if leader_stream_running else None
+
+    await leader.set_members(player_ids_to_remove=["leader"])
+
+    stream.session.remove_client.assert_awaited_once_with(
+        leader, reason="leader removed from group"
+    )
+    assert [member_b.current_media, member_c.current_media] == [radio, radio]
+    assert leader.group_members == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("player_ids_to_remove", "with_session"),
+    [(["leader", "b"], True), (["leader"], False)],
+    ids=["whole_group", "no_session"],
+)
+async def test_a_member_keeps_its_media_when_no_session_plays_on_for_it(
+    player_ids_to_remove: list[str], with_session: bool
+) -> None:
+    """A leader that removes its whole group, or that has no session, gives its members no media."""
+    leader = _make_playing_leader()
+    member = _make_idle_player("b")
+    own_media = PlayerMedia(uri="library://track/1", media_type=MediaType.TRACK)
+    member._attr_current_media = own_media
+    _players_mock(leader).get_protocol.side_effect = {"b": member}.get
+    leader._attr_group_members = ["leader", "b"]
+    leader._attr_current_media = PlayerMedia(uri="library://radio/1", media_type=MediaType.RADIO)
+    session = MagicMock(sync_clients=[leader, member], remove_client=AsyncMock(), stop=AsyncMock())
+    leader.stream = MagicMock(running=True, session=session) if with_session else None
+
+    await leader.set_members(player_ids_to_remove=player_ids_to_remove)
+
+    assert member.current_media is own_media
+    session.remove_client.assert_not_awaited()
+    assert session.stop.await_count == int(with_session)
+    assert leader.group_members == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("active_output", "warns"),
     [
@@ -3060,6 +3254,88 @@ async def test_troubleshoot_problems_leave_out_the_buffer_on_raop(
     """The buffer depth does not apply to a speaker that streams RAOP, so it is not offered."""
     _set_discovery_info(airplay_player, raop=True, airplay=True, airplay_features=AP2_FEATURES)
     _configure_player(airplay_player, {CONF_STREAMING_MODE: STREAMING_MODE_RAOP})
+
+    problems = await airplay_player.get_troubleshoot_problems()
+
+    assert [problem.id for problem in problems] == [PROBLEM_OUT_OF_SYNC]
+
+
+@pytest.mark.parametrize("streaming_mode", [STREAMING_MODE_AUTO, STREAMING_MODE_RAOP])
+async def test_troubleshoot_problems_offer_the_streaming_mode_after_a_clock_stall(
+    airplay_player: AirPlayPlayer, streaming_mode: str
+) -> None:
+    """A speaker that did not follow the clock is offered the streaming mode, not the buffer."""
+    _set_discovery_info(airplay_player, raop=True, airplay=True, airplay_features=AP2_FEATURES)
+    _configure_player(airplay_player, {CONF_STREAMING_MODE: streaming_mode})
+    airplay_player.ptp_clock_stalled_mode = streaming_mode
+
+    problems = await airplay_player.get_troubleshoot_problems()
+
+    assert problems == [
+        TroubleshootProblem(PROBLEM_OUT_OF_SYNC, settings={CONF_SYNC_ADJUST: None}),
+        TroubleshootProblem("ptp_clock_stalled", settings={CONF_STREAMING_MODE: None}),
+    ]
+
+
+async def test_troubleshoot_problems_forget_a_clock_stall_in_another_streaming_mode(
+    airplay_player: AirPlayPlayer,
+) -> None:
+    """A clock stall in a streaming mode the speaker no longer has offers the buffer again."""
+    _set_discovery_info(airplay_player, raop=True, airplay=True, airplay_features=AP2_FEATURES)
+    _configure_player(
+        airplay_player, {CONF_STREAMING_MODE: STREAMING_MODE_AP2_NTP, CONF_BUFFER_DEPTH: 0}
+    )
+    airplay_player.ptp_clock_stalled_mode = STREAMING_MODE_AUTO
+
+    problems = await airplay_player.get_troubleshoot_problems()
+
+    assert [problem.id for problem in problems] == [PROBLEM_OUT_OF_SYNC, "silent_while_playing"]
+
+
+async def test_troubleshoot_problems_offer_the_streaming_mode_after_a_clock_stall_of_a_speaker(
+    airplay_player: AirPlayPlayer,
+) -> None:
+    """A set is offered the streaming mode when one of its speakers did not follow the clock."""
+    _set_discovery_info(airplay_player, raop=True, airplay=True, airplay_features=AP2_FEATURES)
+    _configure_player(airplay_player, {CONF_STREAMING_MODE: STREAMING_MODE_AUTO})
+    speaker = MagicMock(
+        ptp_clock_stalled_mode=STREAMING_MODE_AUTO, streaming_mode=STREAMING_MODE_AUTO
+    )
+
+    with patch.object(
+        AirPlayPlayer, "endpoints", new_callable=PropertyMock, return_value=[speaker]
+    ):
+        problems = await airplay_player.get_troubleshoot_problems()
+
+    assert [problem.id for problem in problems] == [PROBLEM_OUT_OF_SYNC, "ptp_clock_stalled"]
+
+
+async def test_troubleshoot_problems_leave_out_a_clock_stall_of_an_apple_tv_that_is_not_heard(
+    airplay_player: AirPlayPlayer,
+) -> None:
+    """The Apple TV of a home theater set is not heard, so its own clock stall offers nothing."""
+    _set_discovery_info(airplay_player, raop=True, airplay=True, airplay_features=AP2_FEATURES)
+    _configure_player(
+        airplay_player, {CONF_STREAMING_MODE: STREAMING_MODE_AUTO, CONF_BUFFER_DEPTH: 0}
+    )
+    airplay_player.ptp_clock_stalled_mode = STREAMING_MODE_AUTO
+    speaker = MagicMock(ptp_clock_stalled_mode=None, streaming_mode=STREAMING_MODE_AUTO)
+
+    with patch.object(
+        AirPlayPlayer, "endpoints", new_callable=PropertyMock, return_value=[speaker]
+    ):
+        problems = await airplay_player.get_troubleshoot_problems()
+
+    assert [problem.id for problem in problems] == [PROBLEM_OUT_OF_SYNC, "silent_while_playing"]
+
+
+async def test_troubleshoot_problems_leave_out_the_streaming_mode_without_another_mode(
+    airplay_player: AirPlayPlayer,
+) -> None:
+    """A speaker that only speaks RAOP has no other streaming mode to offer after a clock stall."""
+    _set_discovery_info(airplay_player, raop=True, airplay=False)
+    _configure_player(airplay_player, {CONF_STREAMING_MODE: STREAMING_MODE_AUTO})
+    airplay_player.ptp_clock_stalled_mode = STREAMING_MODE_AUTO
 
     problems = await airplay_player.get_troubleshoot_problems()
 

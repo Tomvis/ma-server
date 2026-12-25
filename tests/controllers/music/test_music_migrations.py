@@ -1962,7 +1962,82 @@ async def test_migration_replaces_play_history_indexes(database: DatabaseConnect
         "media_type",
         "provider",
         "item_id",
+        "duration",
     ]
+
+
+async def test_migration_adds_the_length_of_plays(database: DatabaseConnection) -> None:
+    """Schema 77 stores the length of a play, for earlier plays outside the library as well."""
+    await database.execute(
+        f"""CREATE TABLE {DB_TABLE_PLAY_HISTORY}(
+            userid TEXT, timestamp REAL, media_type TEXT, provider TEXT, item_id TEXT
+        )"""
+    )
+    await database.execute(
+        f"""CREATE TABLE {DB_TABLE_MEDIA_PROGRESS}(
+            userid TEXT, media_type TEXT, provider TEXT, item_id TEXT,
+            podcast_item_id TEXT, fully_played BOOLEAN, seconds_played INTEGER
+        )"""
+    )
+    progress = [
+        # item id, provider, media type, user, fully played, seconds played
+        ("streamed", "spotify", "track", "user-1", 1, 215),
+        ("other-user", "spotify", "track", "user-2", 1, 215),
+        ("skipped", "spotify", "track", "user-1", 0, 30),
+        ("bogus", "spotify", "track", "user-1", 1, 4294967296),
+        ("unknown", "spotify", "track", "user-1", 1, None),
+        ("7", "library", "track", "user-1", 1, 215),
+        ("book", "spotify", "audiobook", "user-1", 1, 3600),
+    ]
+    for item_id, provider, media_type, userid, fully_played, seconds_played in progress:
+        play = {
+            "item_id": item_id,
+            "provider": provider,
+            "media_type": media_type,
+            "userid": "user-1",
+        }
+        for timestamp in (1000, 2000):
+            await database.insert(DB_TABLE_PLAY_HISTORY, {**play, "timestamp": timestamp})
+        await database.insert(
+            DB_TABLE_MEDIA_PROGRESS,
+            {
+                **play,
+                "userid": userid,
+                "fully_played": fully_played,
+                "seconds_played": seconds_played,
+            },
+        )
+
+    for _ in range(2):
+        await migrate_database(
+            MagicMock(), database, MagicMock(), prev_version=76, create_tables=AsyncMock()
+        )
+
+    rows = await database.get_rows_from_query(
+        f"SELECT item_id, duration FROM {DB_TABLE_PLAY_HISTORY} WHERE duration IS NOT NULL"
+    )
+    assert [(row["item_id"], row["duration"]) for row in rows] == [("streamed", 215)] * 2
+
+
+@pytest.mark.parametrize("has_play_history", [True, False])
+async def test_migration_of_the_length_of_plays_survives_missing_tables(
+    database: DatabaseConnection, has_play_history: bool
+) -> None:
+    """The step for the length of plays does not fail without the tables it reads."""
+    if has_play_history:
+        await database.execute(
+            f"""CREATE TABLE {DB_TABLE_PLAY_HISTORY}(
+                userid TEXT, timestamp REAL, media_type TEXT, provider TEXT, item_id TEXT
+            )"""
+        )
+        await database.commit()
+
+    await migrate_database(
+        MagicMock(), database, MagicMock(), prev_version=76, create_tables=AsyncMock()
+    )
+
+    columns = await _table_columns(database, DB_TABLE_PLAY_HISTORY)
+    assert ("duration" in columns) is has_play_history
 
 
 async def test_migration_drops_the_token_from_audiobookshelf_image_urls(
@@ -2494,3 +2569,29 @@ async def test_lossless_spotify_migration_runs_on_a_fork_database_stamped_76(
     row = await database.get_row(DB_TABLE_PROVIDER_MAPPINGS, {"item_id": 1})
     assert row is not None
     assert json.loads(row["audio_format"])["content_type"] == "flac"
+
+
+async def test_play_history_duration_migration_runs_on_a_fork_database_stamped_77(
+    database: DatabaseConnection,
+) -> None:
+    """
+    A database stamped 77 by this branch still gets upstream's 77 step.
+
+    Upstream gates the play_history.duration step at "prev_version <= 76", but this branch
+    was already stamped 77, so it is widened to "<= 77" (and DB_SCHEMA_VERSION moved to 78).
+    Revert the gate and this test fails.
+    """
+    await database.execute(
+        f"CREATE TABLE {DB_TABLE_PLAY_HISTORY} (userid TEXT, timestamp INTEGER, "
+        "media_type TEXT, provider TEXT, item_id TEXT)"
+    )
+    await database.commit()
+    mass = MagicMock()
+    mass.cache.clear = AsyncMock()
+
+    await migrate_database(mass, database, MagicMock(), prev_version=77, create_tables=AsyncMock())
+
+    columns = await database.get_rows_from_query(
+        f"PRAGMA table_info({DB_TABLE_PLAY_HISTORY})", limit=0
+    )
+    assert "duration" in {row["name"] for row in columns}
