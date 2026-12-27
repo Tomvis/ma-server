@@ -72,7 +72,7 @@ PLAYLIST_MEDIA_TYPES: Final[tuple[MediaType, ...]] = (
 # a new enum value or error code, a change in what an existing field holds, or a command that
 # only the bundled frontend uses: the frontend ships in lockstep with the server and never
 # gates on this.
-API_SCHEMA_VERSION: Final[int] = 139
+API_SCHEMA_VERSION: Final[int] = 144
 
 # MIN_SCHEMA_VERSION is the minimum API schema version that the current server
 # version can work with. Only bump when there are breaking changes to existing
@@ -297,6 +297,8 @@ CONF_USE_SSL: Final[str] = "use_ssl"
 CONF_VERIFY_SSL: Final[str] = "verify_ssl"
 CONF_SSL_FINGERPRINT: Final[str] = "ssl_fingerprint"
 CONF_AUTH_ALLOW_SELF_REGISTRATION: Final[str] = "auth_allow_self_registration"
+# Fork (HW-250): only identity providers sign in; the stored key dates from the fork's own OIDC.
+CONF_DISABLE_PASSWORD_LOGIN: Final[str] = "oidc_disable_password_login"  # noqa: S105 - config key
 CONF_ZEROCONF_INTERFACES: Final[str] = "zeroconf_interfaces"
 CONF_ENABLED: Final[str] = "enabled"
 CONF_PROTOCOL_KEY_SPLITTER: Final[str] = "||protocol||"
@@ -1066,6 +1068,8 @@ ATTR_PLAY_ACTION_IN_PROGRESS: Final[str] = "play_action_in_progress"
 ATTR_IDLE_SINCE: Final[str] = "idle_since"
 # a queue item the managed pool mixed into a dynamic queue
 ATTR_MIXED_IN: Final[str] = "mixed_in"
+# the title a queue item shows on displays instead of its own details
+ATTR_SHOWN_AS: Final[str] = "shown_as"
 
 # Album type detection patterns
 LIVE_INDICATORS = [

@@ -731,6 +731,7 @@ class AlbumsController(MediaControllerBase[Album]):
         }
     )
     not_available_translation_key = "album_not_available_on_music_services"
+    artist_link = (DB_TABLE_ALBUM_ARTISTS, "album_id")
     # an album found by a MusicBrainz id is kept under it, for later lookups and discographies
     stored_external_id_types = frozenset({ExternalID.MB_RELEASEGROUP, ExternalID.MB_ALBUM})
 

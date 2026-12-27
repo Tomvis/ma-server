@@ -103,11 +103,17 @@ class AudioMuseAiPlugin(PluginProvider):
             self.logger,
             server=server or None,
         )
-        if not await self._client.health():
-            msg = f"Could not reach AudioMuse-AI server at {base_url}"
-            raise SetupFailedError(msg)
+        try:
+            await self._client.check_health()
+        except AudioMuseError as err:
+            msg = f"AudioMuse-AI health check failed: {err}"
+            if err.__cause__ is None:
+                # something answered, but not a working AudioMuse-AI
+                self.logger.warning(msg)
+                raise SetupFailedError(msg, translation_key="server_unexpected_answer") from err
+            raise SetupFailedError(msg) from err
         await self._client.check_auth()
-        self.logger.info("Connected to AudioMuse-AI at %s", base_url)
+        self.logger.info("Connected to AudioMuse-AI")
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Return the options and connection status entries for this provider instance."""
