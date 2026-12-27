@@ -1,4 +1,10 @@
 {
+  "setup_flow": {
+    "user": {
+      "title": "Connect to Lidarr",
+      "description": "Enter the address and API key of your Lidarr server, and who adds to which root folder."
+    }
+  },
   "config_entries": {
     "intro": {
       "label": "Connect Music Assistant to Lidarr. 'Add to Lidarr' adds the album's artist (if missing) to the acting user's root folder with that folder's default profiles, then monitors and searches only that album."
