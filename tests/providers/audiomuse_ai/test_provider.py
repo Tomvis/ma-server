@@ -172,7 +172,7 @@ class TestHandleAsyncInit:
             CONF_BASE_URL: "http://audiomuse:8000",
             CONF_SERVER: "srv-lera",
         }
-        client = _mock_client(health=AsyncMock(return_value=True), check_auth=AsyncMock())
+        client = _mock_client(check_health=AsyncMock(), check_auth=AsyncMock())
         client_cls = MagicMock(return_value=client)
         monkeypatch.setattr(provider_module, "AudioMuseClient", client_cls)
         await prov.handle_async_init()

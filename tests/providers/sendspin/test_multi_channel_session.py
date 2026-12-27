@@ -62,6 +62,8 @@ if TYPE_CHECKING:
 
     from aiosendspin.server.audio import AudioFormat as SendspinAudioFormat
 
+    from music_assistant.helpers.ffmpeg import FFMpeg
+
 LEADER_ID = "leader"
 MEMBER_ID = "member"
 _CHUNK_FRAMES = _SAMPLE_RATE * _CHUNK_DURATION_US // 1_000_000
@@ -752,16 +754,23 @@ def test_the_process_of_a_layout_member_takes_the_pulled_audio_and_gives_its_lay
     )
 
 
+async def _feed(ffmpeg: FFMpeg, source: bytes) -> None:
+    """Write all audio to FFmpeg."""
+    await ffmpeg.write(source)
+    await ffmpeg.write_eof()
+
+
 async def _through_pipeline(session: SendspinPlaybackSession, source: bytes) -> bytes:
     """Return what the pipeline of a member of a session makes of audio, with a real FFmpeg."""
     ffmpeg = session._create_member_ffmpeg(session._read_pipeline_config(MEMBER_ID))
     await ffmpeg.start()
     try:
-        await ffmpeg.write(source)
-        await ffmpeg.write_eof()
+        # fork: feed it while reading, FFmpeg stops taking audio once its output pipe is full
+        feeding = asyncio.create_task(_feed(ffmpeg, source))
         output = b""
         while chunk := await ffmpeg.read(65536):
             output += chunk
+        await feeding
         return output
     finally:
         await ffmpeg.close()

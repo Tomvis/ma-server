@@ -110,9 +110,9 @@ async def test_metadata_of_the_track_is_sent_once_the_item_is_shown(
 
     async def _metadata() -> tuple[str | None, int | None, int | None]:
         metadata = player._build_current_media_metadata(
-            media, queue_item, await player._album_artist(queue_item), is_playing=True
+            media, queue_item, None, await player._album_artist(queue_item), is_playing=True
         )
-        return metadata.album_artist, metadata.year, metadata.track
+        return metadata.album_artist, metadata.year, metadata.album_track
 
     assert await _metadata() == (None, None, None)
 
