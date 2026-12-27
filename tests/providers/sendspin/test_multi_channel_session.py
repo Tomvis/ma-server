@@ -63,6 +63,7 @@ if TYPE_CHECKING:
     from aiosendspin.server.audio import AudioFormat as SendspinAudioFormat
 
     from music_assistant.helpers.ffmpeg import FFMpeg
+    from music_assistant.helpers.filter_handover import FilterHandover
 
 LEADER_ID = "leader"
 MEMBER_ID = "member"
@@ -754,7 +755,7 @@ def test_the_process_of_a_layout_member_takes_the_pulled_audio_and_gives_its_lay
     )
 
 
-async def _feed(ffmpeg: FFMpeg, source: bytes) -> None:
+async def _feed(ffmpeg: FFMpeg | FilterHandover, source: bytes) -> None:
     """Write all audio to FFmpeg."""
     await ffmpeg.write(source)
     await ffmpeg.write_eof()
