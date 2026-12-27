@@ -221,7 +221,10 @@ class SimulatedPhone:
         while True:
             if self.now < self.wanted_until:
                 await self._send_frame()
-            await asyncio.sleep(0)
+                await asyncio.sleep(0)
+            else:
+                # fork: rest while idle, a spinning loop starves the analysis thread of the GIL
+                await asyncio.sleep(0.001)
 
     async def _send_frame(self) -> None:
         first = self._samples
