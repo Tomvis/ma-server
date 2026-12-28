@@ -13,7 +13,11 @@ from music_assistant_models.enums import MediaType, ProviderFeature
 from music_assistant_models.errors import LoginFailed, SetupFailedError
 
 from music_assistant.helpers.app_vars import app_var
-from music_assistant.helpers.scrobbler import ScrobblerConfig, ScrobblerHelper
+from music_assistant.helpers.scrobbler import (
+    ScrobblerConfig,
+    ScrobblerHelper,
+    create_exclude_providers_config_entry,
+)
 from music_assistant.mass import MusicAssistant
 from music_assistant.models import ProviderInstanceType
 from music_assistant.models.plugin import PluginProvider
@@ -132,7 +136,10 @@ class LastFMScrobbleProvider(PluginProvider):
         flow (see setup_flow.py); only the genuine scrobble-filter options are
         configurable here.
         """
-        return tuple(await ScrobblerConfig.get_shared_config_entries(self.mass, None))
+        return (
+            *await ScrobblerConfig.get_shared_config_entries(self.mass, None),
+            create_exclude_providers_config_entry(self.mass),
+        )
 
     async def handle_async_init(self) -> None:
         """Handle async setup."""
@@ -154,7 +161,7 @@ class LastFMScrobbleProvider(PluginProvider):
 
         # built once the provider is registered, so the handler logs under the instance's
         # own logger rather than the domain-wide one
-        self._handler = LastFMEventHandler(self._network, self.logger, self.config)
+        self._handler = LastFMEventHandler(self.mass, self._network, self.logger, self.config)
 
     async def on_media_item_played(self, report: MediaItemPlaybackProgressReport) -> None:
         """Forward a playback progress report to Last.fm once the account is authenticated."""
@@ -190,7 +197,11 @@ class LastFMEventHandler(ScrobblerHelper):
     scrobble_exceptions: ClassVar[tuple[type[Exception], ...]] = (pylast.PyLastError,)
 
     def __init__(
-        self, network: pylast._Network, logger: logging.Logger, config: ProviderConfig
+        self,
+        mass: MusicAssistant,
+        network: pylast._Network,
+        logger: logging.Logger,
+        config: ProviderConfig,
     ) -> None:
         """Initialize."""
         super().__init__(
@@ -198,6 +209,7 @@ class LastFMEventHandler(ScrobblerHelper):
             ScrobblerConfig.create_from_config(config),
             SUPPORTED_SCROBBLE_MEDIA_TYPES,
         )
+        self.mass = mass
         self._network = network
 
     async def _update_now_playing(self, report: MediaItemPlaybackProgressReport) -> None:

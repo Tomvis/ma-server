@@ -22,7 +22,11 @@ from music_assistant_models.errors import (
 )
 
 from music_assistant.constants import UNKNOWN_ARTIST
-from music_assistant.helpers.scrobbler import ScrobblerConfig, ScrobblerHelper
+from music_assistant.helpers.scrobbler import (
+    ScrobblerConfig,
+    ScrobblerHelper,
+    create_exclude_providers_config_entry,
+)
 from music_assistant.helpers.throttle_retry import (
     ThrottlerManager,
     parse_retry_after,
@@ -63,7 +67,10 @@ class ListenBrainzScrobbleProvider(PluginProvider):
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Return Config entries to configure this provider."""
-        return tuple(await ScrobblerConfig.get_shared_config_entries(self.mass, None))
+        return (
+            *await ScrobblerConfig.get_shared_config_entries(self.mass, None),
+            create_exclude_providers_config_entry(self.mass),
+        )
 
     async def handle_async_init(self) -> None:
         """Validate the configured user token so the provider only loads when it can scrobble."""

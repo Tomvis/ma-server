@@ -141,3 +141,11 @@ async def test_the_duration_is_submitted_in_whole_seconds(
     sent = getattr(network, call).call_args.kwargs["duration"]
     assert sent == submitted
     assert type(sent) is int
+
+
+async def test_the_handler_can_resolve_library_items() -> None:
+    """The handler gets the server, so a provider exclusion can unwrap a library item."""
+    provider = await _authenticated_provider(_network())
+
+    assert provider._handler is not None
+    assert provider._handler.mass is provider.mass
