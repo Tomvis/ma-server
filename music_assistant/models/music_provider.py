@@ -54,6 +54,8 @@ from music_assistant.constants import (
     CONF_ENTRY_LIBRARY_SYNC_ALBUM_TRACKS,
     CONF_ENTRY_LIBRARY_SYNC_DELETIONS,
     CONF_ENTRY_LIBRARY_SYNC_PLAYLIST_TRACKS,
+    CONF_ENTRY_LIBRARY_SYNC_TRACKS,
+    DB_TABLE_ALBUM_TRACKS,
     DB_TABLE_PROVIDER_MAPPINGS,
     PlaylistPlayableItem,
 )
@@ -1940,6 +1942,8 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
                             # is actually gone; fully remove it to avoid dangling records
                             # that stay visible in artist/album views where in_library is
                             # not filtered on
+                            if media_type == MediaType.ALBUM:
+                                await self._detach_synced_tracks(db_id)
                             await controller.remove_item_from_library(db_id)
                         else:
                             if not remaining_providers_in_library:
@@ -1964,6 +1968,31 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
             category=CACHE_CATEGORY_PREV_LIBRARY_IDS,
         )
         update_current_task_progress_text("Finalizing library sync")
+
+    async def _detach_synced_tracks(self, album_id: int) -> None:
+        """
+        Take the tracks that the track sync handles off a library album that is to be removed.
+
+        Removing an album also removes its tracks. A provider can give an album a new id while
+        its tracks keep theirs, so whether a track is gone as well is left to the track sync.
+
+        :param album_id: Library id of the album.
+        """
+        if not self.config.get_value(
+            CONF_ENTRY_LIBRARY_SYNC_TRACKS.key, CONF_ENTRY_LIBRARY_SYNC_TRACKS.default_value
+        ):
+            return
+        prev_listing = await self.mass.cache.get(
+            key=MediaType.TRACK.value,
+            provider=self.instance_id,
+            category=CACHE_CATEGORY_PREV_LIBRARY_IDS,
+        )
+        synced_track_ids = set(prev_listing or ())
+        for track in await self.mass.music.albums.get_library_album_tracks(album_id):
+            if int(track.item_id) in synced_track_ids:
+                await self.mass.music.database.delete(
+                    DB_TABLE_ALBUM_TRACKS, {"album_id": album_id, "track_id": int(track.item_id)}
+                )
 
     def _update_sync_task_item_status(
         self, media_type: MediaType, processed_items: int, item_name: str | None = None
