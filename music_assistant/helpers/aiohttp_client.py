@@ -25,6 +25,7 @@ from . import ssl as ssl_util
 from .json import json_dumps, json_loads
 
 if TYPE_CHECKING:
+    from aiohttp.abc import ResolveResult
     from aiohttp.typedefs import JSONDecoder
 
     from music_assistant.mass import MusicAssistant
@@ -100,6 +101,32 @@ async def async_aiohttp_proxy_stream(
             await response.write(data)
 
     return response
+
+
+class SystemFallbackResolver(AsyncDualMDNSResolver):
+    """Resolver that asks the system resolver when its own (c-ares) lookup fails."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize the resolver."""
+        super().__init__(*args, **kwargs)
+        self._system_resolver = aiohttp.ThreadedResolver()
+
+    async def resolve(
+        self, host: str, port: int = 0, family: socket.AddressFamily = socket.AF_INET
+    ) -> list[ResolveResult]:
+        """
+        Resolve a host name, retrying a failed lookup with the system resolver.
+
+        :param host: The host name to resolve.
+        :param port: The port to put in the results.
+        :param family: The address family to resolve for.
+        """
+        try:
+            return await super().resolve(host, port, family)
+        except OSError:
+            # c-ares caches a negative answer for up to an hour, so a (container) name
+            # looked up while its host was briefly gone would stay unresolvable that long
+            return await self._system_resolver.resolve(host, port, family)
 
 
 class MassClientResponse(aiohttp.ClientResponse):
@@ -196,10 +223,10 @@ def _get_connector(
 
 
 @cache
-def _get_resolver(mass: MusicAssistant) -> AsyncDualMDNSResolver:
+def _get_resolver(mass: MusicAssistant) -> SystemFallbackResolver:
     """Return the shared resolver, which looks up .local names over both mDNS and DNS."""
     # lives as long as the process: aiohttp never closes a resolver it was handed
-    return AsyncDualMDNSResolver(async_zeroconf=mass.discovery.aiozc)
+    return SystemFallbackResolver(async_zeroconf=mass.discovery.aiozc)
 
 
 def get_socks5_url(url_string: str) -> str:
