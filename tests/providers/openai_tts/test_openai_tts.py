@@ -10,7 +10,14 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
-from aiohttp import ClientError, ClientPayloadError, ConnectionTimeoutError, web
+from aiohttp import (
+    ClientConnectionError,
+    ClientError,
+    ClientPayloadError,
+    ClientResponseError,
+    ConnectionTimeoutError,
+    web,
+)
 from music_assistant_models.enums import (
     ContentType,
     FlowStepType,
@@ -18,6 +25,7 @@ from music_assistant_models.enums import (
     ProviderType,
     StreamType,
 )
+from music_assistant_models.errors import SetupFailedError
 
 from music_assistant.models.setup_flow import SetupFlowContext, SetupSession
 from music_assistant.providers.openai_tts import (
@@ -465,6 +473,48 @@ async def test_reconfigure_keeps_asking_for_stored_voices_and_clears_them() -> N
     await task
     assert http_session.post.call_args.kwargs["json"]["voice"] == "af_bella"
     assert finish_values[CONF_VOICES] == []
+
+
+def create_failing_voices_session(status: int) -> MagicMock:
+    """Return an http session whose voices endpoint answers with the given error status."""
+    response = MagicMock()
+    response.raise_for_status = MagicMock(
+        side_effect=ClientResponseError(MagicMock(), (), status=status)
+    )
+    session = MagicMock()
+    session.get = MagicMock(
+        return_value=MagicMock(
+            __aenter__=AsyncMock(return_value=response), __aexit__=AsyncMock(return_value=False)
+        )
+    )
+    return session
+
+
+async def test_resolve_voices_raises_when_backend_is_down() -> None:
+    """A backend that is not up yet must fail the load (retried) instead of exposing defaults."""
+    provider = create_provider()
+    provider.mass.http_session.get = MagicMock(side_effect=ClientConnectionError("refused"))
+    with pytest.raises(SetupFailedError):
+        await provider._resolve_voices()
+    provider.mass.http_session = create_failing_voices_session(503)
+    with pytest.raises(SetupFailedError):
+        await provider._resolve_voices()
+
+
+async def test_resolve_voices_uses_defaults_when_backend_has_no_listing() -> None:
+    """A reachable backend without a voice listing (the OpenAI cloud API) gets the defaults."""
+    provider = create_provider()
+    provider.mass.http_session = create_failing_voices_session(404)
+    assert await provider._resolve_voices() == list(DEFAULT_VOICES)
+
+
+async def test_fetch_backend_voices_never_raises_unless_required() -> None:
+    """Without require_reachable, an unreachable backend still yields no voices."""
+    session = MagicMock()
+    session.get = MagicMock(side_effect=ClientConnectionError("refused"))
+    assert await fetch_backend_voices(session, "http://kokoro:8880/v1") == []
+    with pytest.raises(SetupFailedError):
+        await fetch_backend_voices(session, "http://kokoro:8880/v1", require_reachable=True)
 
 
 async def test_index_cache_adopts_only_rendered_clips(tmp_path: Path) -> None:
