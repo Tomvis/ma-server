@@ -22,6 +22,7 @@ from music_assistant.providers.audiomuse_ai.constants import (
     CONF_BASE_URL,
     CONF_ENABLE_DISCOVER_ROW,
     CONF_MEDIA_PROVIDER,
+    CONF_SERVER,
 )
 from music_assistant.providers.audiomuse_ai.provider import AudioMuseAiPlugin
 
@@ -161,6 +162,21 @@ class TestHandleAsyncInit:
         logged = str(cast("Any", prov.logger).mock_calls)
         assert ("GET /api/health failed" in logged) == (cause is None)
         assert "secret-password" not in f"{exc_info.value} {logged}"
+
+    async def test_configured_server_reaches_client(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The AudioMuse-AI server from setup is handed to the client."""
+        prov = _provider()
+        prov._client = None
+        cast("Any", prov.mass.config.get).return_value = {
+            CONF_MEDIA_PROVIDER: MEDIA_PROVIDER,
+            CONF_BASE_URL: "http://audiomuse:8000",
+            CONF_SERVER: " living-room ",
+        }
+        client = _mock_client(check_health=AsyncMock(), check_auth=AsyncMock())
+        client_cls = MagicMock(return_value=client)
+        monkeypatch.setattr(provider_module, "AudioMuseClient", client_cls)
+        await prov.handle_async_init()
+        assert client_cls.call_args.kwargs["server"] == "living-room"
 
 
 class TestSeedItemId:

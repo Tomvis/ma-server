@@ -36,6 +36,7 @@ from music_assistant.providers.audiomuse_ai.constants import (
     CONF_ENABLE_TEXT_SEARCH,
     CONF_LABEL_STATUS,
     CONF_MEDIA_PROVIDER,
+    CONF_SERVER,
     DEFAULT_SIMILAR_LIMIT,
     ITEM_ID_PREFIXES,
     RECOMMEND_ITEM_LIMIT,
@@ -91,8 +92,13 @@ class AudioMuseAiPlugin(PluginProvider):
             msg = "No Music Assistant media provider selected for id mapping"
             raise SetupFailedError(msg)
         token = self.get_setup_value(CONF_API_TOKEN)
+        server = str(self.get_setup_value(CONF_SERVER) or "").strip()
         self._client = AudioMuseClient(
-            self.mass.http_session, base_url, str(token) if token else None, self.logger
+            self.mass.http_session,
+            base_url,
+            str(token) if token else None,
+            self.logger,
+            server=server or None,
         )
         try:
             await self._client.check_health()
