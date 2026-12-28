@@ -274,6 +274,8 @@ class TrackSyncDetails(LibraryItemSyncDetails):
     has_album: bool
     has_artists: bool
     recording_ids: frozenset[str] = frozenset()
+    # (provider_instance, provider_item_id) of every album the track is linked to
+    album_links: frozenset[tuple[str, str]] = frozenset()
 
 
 @dataclass(slots=True)

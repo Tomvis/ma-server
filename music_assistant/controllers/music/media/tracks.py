@@ -1070,6 +1070,28 @@ class TracksController(MediaControllerBase[Track]):
         )
         return True
 
+    async def unlink_previous_albums(self, prov_track: Track, db_id: int) -> None:
+        """
+        Unlink a library track from the albums its only provider item is no longer on.
+
+        A track with more provider items is left alone, as each of them can be on another album.
+
+        :param prov_track: The track as the provider lists it, with its current album.
+        :param db_id: Library id of the track, already linked to that album.
+        """
+        if prov_track.album is None:
+            return
+        album = await self.mass.music.albums.get_library_item_by_prov_id(
+            prov_track.album.item_id, prov_track.album.provider
+        )
+        library_track = await self.get_library_item(db_id)
+        if album is None or len(library_track.provider_mappings) != 1:
+            return
+        await self.mass.music.database.delete_where_query(
+            DB_TABLE_ALBUM_TRACKS,
+            f"track_id = {int(db_id)} AND album_id != {int(album.item_id)}",
+        )
+
     async def correct_recording_ids(self, prov_tracks: Iterable[Track]) -> None:
         """
         Correct library tracks that hold their release track id as recording id.
@@ -2438,6 +2460,15 @@ class TracksController(MediaControllerBase[Track]):
                 AND external_id_lookup.item_id = tracks.item_id
                 AND external_id_lookup.external_id_type = :recording_id_type
             ) AS recording_ids
+            , (
+                SELECT JSON_GROUP_ARRAY(
+                    JSON_ARRAY(album_map.provider_instance, album_map.provider_item_id)
+                ) FROM album_tracks
+                -- keeps sqlite from reading the mappings of every album first
+                CROSS JOIN provider_mappings album_map ON album_map.media_type = 'album'
+                    AND album_map.item_id = album_tracks.album_id
+                WHERE album_tracks.track_id = tracks.item_id
+            ) AS album_links
         """
         return extra_columns, "", {"recording_id_type": ExternalID.MB_RECORDING.value}
 
@@ -2454,6 +2485,9 @@ class TracksController(MediaControllerBase[Track]):
             recording_ids=frozenset(
                 normalize_external_id(ExternalID.MB_RECORDING, x)
                 for x in json_loads(db_row["recording_ids"])
+            ),
+            album_links=frozenset(
+                (instance, item_id) for instance, item_id in json_loads(db_row["album_links"])
             ),
         )
 

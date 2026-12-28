@@ -2532,6 +2532,9 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
                         sync_details, prov_item
                     ):
                         sync_details = None
+                    album_moved = sync_details is not None and self._is_on_new_album(
+                        sync_details, prov_item
+                    )
                     if not sync_details:
                         # add item to the library
                         for prov_map in prov_item.provider_mappings:
@@ -2545,11 +2548,14 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
                         or (prov_item.album and not sync_details.has_album)
                         # or backfill missing track_artists link(s) for existing tracks
                         or (prov_item.artists and not sync_details.has_artists)
+                        or album_moved
                     ):
                         library_item = await self.mass.music.tracks.update_item_in_library(
                             sync_details.item_id, prov_item
                         )
                         db_id = int(library_item.item_id)
+                        if album_moved:
+                            await self.mass.music.tracks.unlink_previous_albums(prov_item, db_id)
                     else:
                         db_id = sync_details.item_id
                     cur_db_ids.add(db_id)
@@ -2755,6 +2761,17 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
             else library_item.rating
         )
         return prov_item.metadata.rating not in (None, stored_rating)
+
+    def _is_on_new_album(self, sync_details: TrackSyncDetails, prov_track: Track) -> bool:
+        """Return True if a file's track moved to an album that its library track is not on."""
+        return (
+            # a streaming service can list one track with the album of another release
+            not self.is_streaming_provider
+            and prov_track.album is not None
+            and sync_details.has_album
+            and (prov_track.album.provider, str(prov_track.album.item_id))
+            not in sync_details.album_links
+        )
 
     async def _sync_provider_images(
         self,
