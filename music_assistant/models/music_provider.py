@@ -56,6 +56,8 @@ from music_assistant.constants import (
     CONF_ENTRY_LIBRARY_SYNC_ALBUM_TRACKS,
     CONF_ENTRY_LIBRARY_SYNC_DELETIONS,
     CONF_ENTRY_LIBRARY_SYNC_PLAYLIST_TRACKS,
+    CONF_ENTRY_LIBRARY_SYNC_TRACKS,
+    DB_TABLE_ALBUM_TRACKS,
     DB_TABLE_PROVIDER_MAPPINGS,
     PlaylistPlayableItem,
 )
@@ -1924,7 +1926,7 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
             ):
                 for db_id in prev_library_items:
                     if db_id not in cur_db_ids:
-                        await self._remove_library_item(media_type, db_id)
+                        await self._remove_library_item(media_type, db_id, keep_synced_tracks=True)
                         await asyncio.sleep(0)  # yield to eventloop
             await self._remove_stale_provider_mappings(media_type, cur_db_ids)
         # store current list of id's in cache so we can track changes
@@ -1936,7 +1938,9 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
         )
         update_current_task_progress_text("Finalizing library sync")
 
-    async def _remove_library_item(self, media_type: MediaType, db_id: int) -> None:
+    async def _remove_library_item(
+        self, media_type: MediaType, db_id: int, keep_synced_tracks: bool = False
+    ) -> None:
         """
         Remove a library item that this provider no longer has from the library.
 
@@ -1945,6 +1949,7 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
 
         :param media_type: Media type of the library item.
         :param db_id: Library id of the item.
+        :param keep_synced_tracks: Leave the tracks of a removed album to the track sync.
         """
         controller = self.mass.music.get_controller(media_type)
         try:
@@ -1986,6 +1991,8 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
             # that stay visible in artist/album views where in_library is
             # not filtered on. Only do this when the user has no stake in
             # the row (no favorite, no listen-later, no play history).
+            if keep_synced_tracks and media_type == MediaType.ALBUM:
+                await self._detach_synced_tracks(db_id)
             await controller.remove_item_from_library(db_id)
         else:
             if not remaining_providers_in_library:
@@ -1998,6 +2005,31 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
                 if prov_map.provider_instance == self.instance_id:
                     prov_map.in_library = False
             await controller.set_provider_mappings(db_id, library_item.provider_mappings)
+
+    async def _detach_synced_tracks(self, album_id: int) -> None:
+        """
+        Take the tracks that the track sync handles off a library album that is to be removed.
+
+        Removing an album also removes its tracks. A provider can give an album a new id while
+        its tracks keep theirs, so whether a track is gone as well is left to the track sync.
+
+        :param album_id: Library id of the album.
+        """
+        if not self.config.get_value(
+            CONF_ENTRY_LIBRARY_SYNC_TRACKS.key, CONF_ENTRY_LIBRARY_SYNC_TRACKS.default_value
+        ):
+            return
+        prev_listing = await self.mass.cache.get(
+            key=MediaType.TRACK.value,
+            provider=self.instance_id,
+            category=CACHE_CATEGORY_PREV_LIBRARY_IDS,
+        )
+        synced_track_ids = set(prev_listing or ())
+        for track in await self.mass.music.albums.get_library_album_tracks(album_id):
+            if int(track.item_id) in synced_track_ids:
+                await self.mass.music.database.delete(
+                    DB_TABLE_ALBUM_TRACKS, {"album_id": album_id, "track_id": int(track.item_id)}
+                )
 
     async def _run_library_changes_sync(
         self, changes: LibraryChanges, media_types: Sequence[MediaType]
